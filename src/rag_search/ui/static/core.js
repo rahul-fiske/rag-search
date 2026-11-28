@@ -316,7 +316,7 @@ function connect() {
   es.onopen = () => { RS.conn = 'live'; showBanner(''); updateHeader(); };
   es.onerror = () => {
     RS.conn = RS.conn === 'live' ? 'lost' : RS.conn; updateHeader();
-    setTimeout(async () => { const r = await fetch('/api/ping'); if (r.ok) { const s = await fetch('/api/state'); if (s.status === 401) showBanner('Session not authorised. Start the dashboard with `rag-search ui` and use the link it prints.'); } }, 1500);
+    setTimeout(async () => { const r = await fetch('/api/ping'); if (r.ok) { const s = await fetch('/api/session'); await s.text(); if (s.status === 401) showBanner('Session not authorised. Start the dashboard with `rag-search ui` and use the link it prints.'); } }, 1500);
   };
 }
 async function poll() {

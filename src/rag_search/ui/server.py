@@ -448,6 +448,8 @@ class Handler(BaseHTTPRequestHandler):
     # -- GET API ----------------------------------------------------------------
     def _api_get(self, name: str, q: dict[str, list[str]]) -> None:
         app = self.app
+        if name == "session":                       # "is this page still authorised?" -- small, unlike state (megabytes)
+            return self._json({"ok": True})
         if name == "state":
             return self._json(app.live.snapshot())
         if name == "index/documents":

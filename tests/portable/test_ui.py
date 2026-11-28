@@ -104,6 +104,15 @@ class SecurityTests(UiBase):
         self.assertNotIn(self.dash.token.encode(), raw)
         self.assertNotIn(str(self.paths.home).encode(), raw)
 
+    def test_reconnect_checks_authorisation_with_a_small_answer(self):
+        """The page asked for the whole state (megabytes) after a lost live connection and never read it."""
+        self.assertEqual(self.dash.req("GET", "/api/session", auth=False)[0], 401)
+        st, js, _, _ = self.dash.req("GET", "/api/session")
+        self.assertEqual((st, js), (200, {"ok": True}))
+        core = self.dash.req("GET", "/static/core.js")[2].decode()
+        self.assertIn("await fetch('/api/session'); await s.text();", core)
+        self.assertNotIn("fetch('/api/state')", core)
+
     def test_link_token_sets_a_strict_httponly_cookie(self):
         st, _, _, h = self.dash.req("GET", f"/?token={self.dash.token}", auth=False)
         self.assertEqual(st, 302)

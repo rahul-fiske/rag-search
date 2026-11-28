@@ -132,7 +132,8 @@ spelling, de-duplicated -- a request naming a collection twice searches it once.
 `ui/server.py` is a `ThreadingHTTPServer` on 127.0.0.1 (default port 8765): a sampler thread polls
 `api.daemon_status` and `api.index_status` every second (5 s when nobody is watching) and the catalog
 and access rules every 2 s, and pushes changes to browsers as Server-Sent Events (`/api/events`; the
-page falls back to polling `/api/state`). Actions are POSTs that call the same `api` functions as the
+page falls back to polling `/api/state`; after a lost event stream it asks the small
+`/api/session` whether it is still authorised). Actions are POSTs that call the same `api` functions as the
 CLI (`index/start|cancel|publish`, `access`, `describe`, `daemon`, `search`, `grep`, and `collection/add-location|import|export|delete`
 + `location/remove`, where delete and remove require the collection's name typed back as `confirm`); an export's file is
 offered for download through `GET /api/download?id=` with an id the server minted for that export (an in-memory
