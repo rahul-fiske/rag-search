@@ -101,7 +101,7 @@ class DescribeRunTests(IndexedPhotoTests):
             self.run_index()
         return next(self.paths.markup.rglob("p.md"))
 
-    def test_a_photographed_page_is_not_described(self):
+    def test_a_photographed_page_keeps_its_text_and_is_described_too(self):
         (self.sdir / "c").mkdir()
         jpeg(self.sdir / "c" / "page.jpg")
 
@@ -111,7 +111,7 @@ class DescribeRunTests(IndexedPhotoTests):
         with mock.patch.object(photo, "visible_text", return_value="word " * 120), \
                 mock.patch("rag_search.core.docling_convert.convert_file", convert):
             self.run_index()
-        self.assertEqual(describe.status(self.paths)["photographs"], 0)
+        self.assertEqual(describe.status(self.paths)["photographs"], 1)
 
 
 
@@ -270,7 +270,7 @@ class InlineDescribeTests(IndexedPhotoTests):
         self.assertIn("- Looks like (model-written): A tiger walks", next(self.paths.markup.rglob("p.md")).read_text(encoding="utf-8"))
         self.assertEqual(self.model.calls, 1)
 
-    def test_a_photographed_page_is_not_described(self):
+    def test_a_photographed_page_keeps_its_text_and_is_described_too(self):
         (self.sdir / "c").mkdir()
         jpeg(self.sdir / "c" / "page.jpg")
 
@@ -281,8 +281,21 @@ class InlineDescribeTests(IndexedPhotoTests):
         with mock.patch.object(photo, "visible_text", return_value="word " * 120), \
                 mock.patch("rag_search.core.docling_convert.convert_file", convert):
             from tests.helpers import FakeEmbedder
-            indexer.run_index(self.paths, srcs, self.roots(), jobs=1, embedder=FakeEmbedder(), progress=lambda e: None)
-        self.assertEqual(self.model.calls, 0)
+            run = lambda: indexer.run_index(self.paths, srcs, self.roots(), jobs=1, embedder=FakeEmbedder(), progress=lambda e: None)
+            describe._SHARED = None                                                    # first without a model
+            with mock.patch.object(describe, "inline_ready", return_value="no model"):
+                run()
+            md = next(self.paths.markup.rglob("page.md"))
+            self.assertNotIn("Looks like", md.read_text(encoding="utf-8"))
+            describe._SHARED = self.model
+            self.assertEqual(run()["indexed"], 1)                                      # caught up, the page is not read again
+            text = md.read_text(encoding="utf-8")
+            self.assertIn("A tiger walks", text)
+            self.assertEqual((text.count("The agreement is made"), text.count("## Photo details")), (10, 1))
+            describe._SHARED = self.model
+            with mock.patch.object(indexer, "_prepare_document", side_effect=AssertionError("not looked at again")):
+                self.assertEqual(run()["indexed"], 0)
+        self.assertEqual(self.model.calls, 1)
 
     def test_a_machine_short_of_memory_still_indexes_the_photograph_and_leaves_it_for_later(self):
         from rag_search.core.conversion import vlm

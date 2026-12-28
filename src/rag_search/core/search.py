@@ -33,6 +33,7 @@ from ..spec import (MAX_TOP_K, RRF_K, SNIPPET_CHARS, clamp_rerank_pool, clamp_re
                     clamp_rrf_k, parse_stages, rerank_pool, retrieval_pool)
 from . import dates
 from .bm25 import BM25, idf_of, tokenize
+from .photo import DOCUMENT_CHARS
 
 log = logging.getLogger("rag_search.search")
 
@@ -69,6 +70,11 @@ class IndexData:
             cached = {}
             for first in self.pic_of:
                 src = self.nodes[first]["metadata"].get("src_path")
+                j = first
+                while j < len(self.nodes) and self.nodes[j]["metadata"].get("src_path") == src:
+                    j += 1
+                if _reads_like_a_page([n["text"] for n in self.nodes[first:j]]):
+                    continue                                   # a page in a picture: its passages are found one by one
                 j = first
                 while j < len(self.nodes) and self.nodes[j]["metadata"].get("src_path") == src:
                     cached[j] = first
@@ -125,6 +131,12 @@ class IndexData:
         """What the reranker reads of the passage *i* (of the whole photograph, when it is one)."""
         text = self.photo_text(i) if photo else self.nodes[i]["text"]
         return text + "\n" + self.about[i] if i in self.about else text
+
+
+def _reads_like_a_page(texts: list[str]) -> bool:
+    """Is there a page of text beside the "- label: value" lines a photograph's passages consist of?"""
+    words = "".join(ln for t in texts for ln in t.splitlines() if not ln.startswith(("- ", "#", "<!--")))
+    return sum(ch.isalnum() for ch in words) >= DOCUMENT_CHARS
 
 
 def _deep_size(obj: Any, seen: set[int] | None = None) -> int:
@@ -596,9 +608,16 @@ class SearchEngine:
                         self.load_models()
                         reranker = self.reranker
                     texts = [gen.indexes[s["coll"]].rerank_text(s["i"], s["photo"]) for s in pool]
+                    images: list[Any] = []
+                    if getattr(reranker, "sees_pictures", False):         # a photograph is judged by its picture too
+                        images = [_picture_of(gen, s) for s in pool]
+                        if callable(opener := getattr(reranker, "open_pictures", None)):
+                            t_open = time.perf_counter()
+                            images = opener(images)                       # before the lock: other searches need not wait for files
+                            timing["open_pictures_ms"] = int((time.perf_counter() - t_open) * 1000)
                     with self._infer:
-                        if getattr(reranker, "sees_pictures", False):     # a photograph is judged by its picture too
-                            scores = reranker.score(query, texts, images=[_picture_of(gen, s) for s in pool])
+                        if images:
+                            scores = reranker.score(query, texts, images=images)
                         else:
                             scores = reranker.score(query, texts)
                 except Exception as exc:  # noqa: BLE001

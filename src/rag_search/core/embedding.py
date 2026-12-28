@@ -24,6 +24,7 @@ import os
 import re
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Iterator
 
 import numpy as np
@@ -589,23 +590,38 @@ class Qwen3VLReranker:
     def memory_bytes(self) -> int | None:
         return _param_bytes(self._model)
 
-    def score(self, query: str, texts: list[str], images: "list[str | None] | None" = None) -> list[float]:
+    @staticmethod
+    def open_pictures(images: "list[str | None]") -> list[Any]:
+        """The pictures of the candidates, small, opened side by side (a HEIC takes about 90 ms, and there are up to 20 of
+        them).  No model is used, so a search does this before it takes its turn at the reranker.  None for a candidate without
+        a picture, or one that cannot be opened: it is judged by its text alone."""
+        from .pictures import open_image
+
+        def one(path: "str | None") -> Any:
+            if not path:
+                return None
+            try:
+                return open_image(path, PICTURE_PX)
+            except Exception as exc:  # noqa: BLE001
+                log.info("picture of %s not shown to the reranker: %s", path, exc)
+                return None
+        if sum(1 for p in images if p) < 2:
+            return [one(p) for p in images]
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4), thread_name_prefix="rerank-picture") as pool:
+            return list(pool.map(one, images))
+
+    def score(self, query: str, texts: list[str], images: "list[Any] | None" = None) -> list[float]:
+        """*images*: per candidate a picture from ``open_pictures``, a path, or None."""
         if not texts:
             return []
         model = self.load()
         import torch
 
-        from .pictures import open_image
-
+        if images and any(isinstance(p, str) for p in images):
+            images = self.open_pictures([p if isinstance(p, str) else None for p in images])
         docs: list[dict[str, Any]] = []
         for i, text in enumerate(texts):
-            path = images[i] if images and i < len(images) else None
-            picture = None
-            if path:
-                try:
-                    picture = open_image(path, PICTURE_PX)
-                except Exception as exc:  # noqa: BLE001 - judged by its text alone
-                    log.info("picture of %s not shown to the reranker: %s", path, exc)
+            picture = images[i] if images and i < len(images) else None
             docs.append({"text": trimmed_photo_text(text), "image": picture} if picture is not None else {"text": text})
         raw = model.predict([(query, d) for d in docs], batch_size=self.batch_size, show_progress_bar=False,
                             activation_fn=torch.nn.Sigmoid(), prompt=QWEN3_VL_PROMPT)

@@ -1150,7 +1150,10 @@ processes, runs without downloading models.
   (5.3c). A word
   filter drops the guesses the model still makes (seasons, weather, indoors or outdoors). Tried on 38 photographs: main subject
   right every time; no visibly false statement from the 8B, two photographs with one from the 4B.
-* **Only photographs**: a document with a Photo details section and little text beyond it; a photographed page is read, not described.
+* **Pictures of pages too** (`photo.is_picture`): an image file read as one page (a photographed page, a screenshot, a scan) keeps the
+  text the lanes read and gets the same section with the faces, the description and a picture vector, since a picture with a lot of text
+  in it is often still a photograph (a shop front, a menu, a poster). A TIFF of several pages does not. In search such a page's
+  passages stay candidates of their own (`search._reads_like_a_page`), while a photograph is one candidate.
 * **Never repeated by a map refresh or a rebuild**: each description is cached in `<workspace>/describe_cache.sqlite` under the
   photograph's checksum, the model and the prompt version; `photo.attach` carries the description lines over when the section is
   renewed (a map refresh rewrites only the place lines); a photograph converted again (a full rebuild) gets its description back from the
@@ -1300,8 +1303,8 @@ standing as BM25 and the text vectors.
 
 ### 5.3f What is recorded per photograph, and coverage (`core/coverage.py`, `rag-search coverage`)
 
-* **One answer to "is this a photograph?"**: what its conversion recorded (the page branch `photo` alone in `index.meta.json`,
-  `photo.recorded_photo`), used by every step that works on photographs after the conversion (3.9 Faces, 3.10 Describe's catch-up,
+* **One answer to "is this a picture?"**: what its conversion recorded (the page branch `photo` alone in `index.meta.json`, or an image
+  file of one page, `photo.recorded_picture`), used by every step that works on photographs after the conversion (3.9 Faces, 3.10 Describe's catch-up,
   5.2 Picture vectors, the photograph listing, the coverage report); the look of its Markdown decides only for a document that
   records nothing (`indexer._is_photo_doc`). Before this, faces and descriptions guessed from the Markdown, and a Markdown an
   older version had written oddly (a blank line inside the Photo details list, or no heading) made about 5,600 of 20,900

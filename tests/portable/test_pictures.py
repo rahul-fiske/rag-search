@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 import numpy as np
+from PIL import Image
 
 from tests.helpers import FakeEmbedder, FakePictureReranker, FakeReranker, TempHome
 from tests.portable.test_photo import fake_fetch, jpeg
@@ -85,7 +86,7 @@ class PictureVectorTests(PhotoHome):
         idx.mkdir()
         md.write_text("- Looks like (model-written): two people at a counter\n- Faces detected: 2\n")   # no Photo details
         task = {"picture_model": BASE}
-        for branches, wanted in (({"photo": 1}, True), ({"image": 1}, False), ({"photo": 1, "digital": 1}, False)):
+        for branches, wanted in (({"photo": 1}, True), ({"image": 1}, True), ({"image": 3}, False), ({"photo": 1, "digital": 1}, False)):
             (idx / "index.meta.json").write_text(json.dumps({"conversion": {"branches": branches}}))
             self.assertEqual(indexer._wants_picture(task, "image", md, idx, "s"), wanted, branches)
 
@@ -122,6 +123,19 @@ class PictureVectorTests(PhotoHome):
         shown = [Path(p).name for p in rr.seen[-1] if p]
         self.assertEqual(sorted(shown), ["golden_gate_bridge.jpg", "snowy_mountain.jpg"])     # photographs only
         self.assertIn("picture_candidates", res["timing"])
+
+    def test_a_search_opens_the_pictures_before_it_takes_the_reranker(self):
+        self.run_index()
+        self.publish()
+        eng = self.engine(reranker=FakePictureReranker())
+        held = []
+
+        def opener(images):
+            held.append(eng._infer._is_owned())
+            return images
+        eng.reranker.open_pictures = opener
+        self.assertIn("open_pictures_ms", eng.search("golden gate")["timing"])
+        self.assertEqual(held, [False])
 
     def test_a_text_only_reranker_is_given_text_and_a_collection_without_pictures_is_searched_as_before(self):
         self.run_index()
@@ -177,6 +191,22 @@ class PictureBitsTests(PhotoHome):
                                 node("q.jpg", "other")], emb=np.zeros((4, 2)), bm25=None, pic_rows=np.array([1, 3]))
         self.assertEqual(data.photo_first, {1: 1, 2: 1, 3: 3})
         self.assertEqual(data.photo_text(1), "details\n\nlooks like")
+
+    def test_the_reranker_s_pictures_are_opened_in_order_and_a_broken_one_is_left_out(self):
+        good, bad = self.tmp / "a.jpg", self.tmp / "b.jpg"
+        Image.new("RGB", (900, 600), "red").save(good)
+        bad.write_bytes(b"not a picture")
+        got = embedding.Qwen3VLReranker.open_pictures([None, str(good), str(bad), str(good)])
+        self.assertEqual([p is None for p in got], [True, False, True, False])
+        self.assertLessEqual(max(got[1].size), embedding.PICTURE_PX)
+
+    def test_the_passages_of_a_page_in_a_picture_are_found_one_by_one(self):
+        from rag_search.core.search import IndexData
+
+        node = lambda text: {"text": text, "metadata": {"src_path": "scan.jpg"}}
+        data = IndexData(nodes=[node("- Taken: 2024-03-14\n- Looks like: a form"), node("The agreement is made between the parties. " * 8)],
+                         emb=np.zeros((2, 2)), bm25=None, pic_rows=np.array([0]))
+        self.assertEqual((data.photo_first, data.pic_of), ({}, {0: 0}))
 
     def test_merge_keeps_one_picture_model(self):
         a, b, c = (self.tmp / n for n in "abc")

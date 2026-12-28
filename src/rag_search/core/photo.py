@@ -33,7 +33,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from ..paths import META_FILE, Paths, read_json
+from ..paths import IMAGE_EXTENSIONS, META_FILE, Paths, read_json
 from . import geo
 
 HEADING = "## Photo details"
@@ -177,6 +177,23 @@ def recorded_photo(idx_dir: Path) -> bool | None:
     heading) cannot make a photograph look like a page."""
     branches = ((read_json(idx_dir / META_FILE) or {}).get("conversion") or {}).get("branches") or {}
     return set(branches) == {"photo"} if branches else None
+
+
+def is_picture(meta: dict[str, Any]) -> bool | None:
+    """Whether a document is one picture, from its ``index.meta.json``: a photograph, or an image file of one page that was read
+    as a page (a photographed page, a screenshot, a scan).  Both get faces, a description and a picture vector.  None when
+    nothing is recorded."""
+    branches = (meta.get("conversion") or {}).get("branches") or {}
+    if not branches:
+        return None
+    if set(branches) == {"photo"}:
+        return True
+    src = str(meta.get("src_path") or "")
+    return sum(branches.values()) == 1 and (not src or Path(src).suffix.lower() in IMAGE_EXTENSIONS)
+
+
+def recorded_picture(idx_dir: Path) -> bool | None:
+    return is_picture(read_json(idx_dir / META_FILE) or {})
 
 
 Annotator = Callable[[dict[str, Any], Paths], "tuple[list[str], str]"]

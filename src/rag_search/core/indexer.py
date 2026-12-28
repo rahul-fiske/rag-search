@@ -553,8 +553,9 @@ def _sniff(src: Path, kind: str, reused_md: bool, old: dict[str, Any],
 
 
 def _is_photo_doc(idx_dir: Path | None, text: str) -> bool:
-    """Is this document a photograph?  What its conversion recorded when there is a record, else what its Markdown looks like."""
-    recorded = photo.recorded_photo(idx_dir) if idx_dir is not None else None
+    """Is this image file one picture (``photo.is_picture``: a photograph, or a page in one picture)?  What its conversion
+    recorded when there is a record, else what its Markdown looks like."""
+    recorded = photo.recorded_picture(idx_dir) if idx_dir is not None else None
     return recorded if recorded is not None else describe.is_photograph(text)
 
 
@@ -679,6 +680,7 @@ class _Doc:
     note: str = ""
     timeline_done: bool = False
     photograph: bool = False           # a photograph whose details are made now (only they are indexed)
+    picture: bool = False              # an image file read as one page: its text, and what 3.9 and 3.10 find in the picture
     photo_section: str = ""
     video_section: str = ""
     described: str = ""                # 3.10: "model", "cache" or "" (none)
@@ -757,7 +759,7 @@ def _step_video_details(d: _Doc) -> None:
 
 def _step_faces(d: _Doc) -> None:
     """3.9 Faces: after Locate; the count is a line of the photograph's details."""
-    if not d.photograph:
+    if not (d.photograph or d.picture):
         return
     n_faces = d.faces_seen if d.faces_seen is not None else _faces_step(d.task, d.src, d.sha, d.slog, d.rel_name)[0]
     if n_faces is not None:
@@ -766,7 +768,7 @@ def _step_faces(d: _Doc) -> None:
 
 def _step_describe(d: _Doc) -> None:
     """3.10 Describe: after Faces, before Chunk (from the cache, or the model this process holds)."""
-    if not d.photograph:
+    if not (d.photograph or d.picture):
         return
     t_de = time.perf_counter()
     extra, dinfo = describe.for_indexing(get_paths(), d.src, d.sha, retry=bool(d.task.get("describe_retry")))
@@ -775,11 +777,11 @@ def _step_describe(d: _Doc) -> None:
             extra = describe.lines_in(describe.section_of(d.md_path.read_text(encoding="utf-8", errors="replace"))[0])
     d.photo_section = photo.insert_extra(d.photo_section, extra)
     if d.photo_section.strip() and not d.photo_section.lstrip().startswith(photo.HEADING):
-        d.photo_section = photo.headed(d.photo_section, d.src, d.seen or "")   # no camera data: what 3.9 and 3.10 found
+        d.photo_section = photo.headed(d.photo_section, d.src, (d.seen or "") if d.photograph else "")   # no camera data: what 3.9 and 3.10 found
     d.described = dinfo["described"]
     stage_event(d.slog, d.rel_name, "describe", "done", seconds=round(time.perf_counter() - t_de, 2),
                 source=dinfo["described"] or "none", why=dinfo["why"], model_s=dinfo["seconds"])
-    if not dinfo["described"] and dinfo["why"]:
+    if d.photograph and not dinfo["described"] and dinfo["why"]:      # a page's note is about how it was read
         d.note = f"description missing ({dinfo['why'][:120]}): a later run fills it in"
 
 
@@ -852,6 +854,11 @@ def _write_pages(d: _Doc) -> None:
         d.how, d.info = "photo details", {}
         d.note = "no text in the picture: indexed from its photo details"
         return
+    if d.kind == "image" and not d.photograph:
+        pages = d.old.get("pages", []) if d.reuse_trace else (d.profile or {}).get("pages", [])
+        d.picture = len(pages) == 1            # not a TIFF of many pages
+        _step_faces(d)                         # a page is a picture too: a face on it, what it looks like
+        _step_describe(d)
     if d.photo_section and not d.photograph:
         photo.attach(d.md_path, d.photo_section)
 
@@ -909,7 +916,7 @@ def _remember_unchanged(idx_dir: Path, src: Path, st: os.stat_result | None, md_
         want["src_stat"] = _stat_key(st)
     if understood is not None:
         want["understood"] = understood
-    if set(((meta.get("conversion") or {}).get("branches") or {})) == {"photo"}:
+    if photo.is_picture(meta):
         with contextlib.suppress(OSError):
             want["photo_facts"] = photo_facts(md_path.read_text(encoding="utf-8", errors="replace"))
     if any(meta.get(k) != v for k, v in want.items()):
@@ -940,13 +947,14 @@ def quick_skip(task: dict[str, Any], roots: SourceRoots, ctx: dict[str, Any]) ->
     if (idx_dir / NODES_NEW).exists() or not (idx_dir / NODES_FILE).exists() or not (idx_dir / EMB_FILE).exists():
         return None
     branches = set((meta.get("conversion") or {}).get("branches") or {})
-    if branches == {"image"}:                      # read as a page before 3.0 Sniff existed: the full path looks at it
-        return None
+    picture = photo.is_picture(meta)
+    if branches == {"image"} and not (picture and isinstance(meta.get("photo_facts"), dict)):
+        return None                                # read as a page before 3.0 Sniff existed: the full path looks at it, once
     sha = str(meta["src_sha256"])
     res: dict[str, Any] = {"status": "skipped", "src": str(src), "idx_dir": str(idx_dir), "sha": sha,
                            "understood": meta["understood"], "fast": True,
                            "route": kinds.route_of_branches(branches)}
-    if branches == {"photo"}:
+    if picture:
         facts = meta.get("photo_facts")
         if not isinstance(facts, dict):
             return None
@@ -1020,7 +1028,7 @@ def sniff_document(task: dict[str, Any]) -> dict[str, Any]:
             seen = _text_seen(src, sha, cache)
         stage_event(task.get("stage_log"), mirror_rel(src, roots).as_posix(), "sniff", "done",
                     seconds=round(time.perf_counter() - t_sn, 3), route=route)
-        return {"src": str(src), "route": route, "seen": seen, "fill": fill and route == "photograph"}
+        return {"src": str(src), "route": route, "seen": seen, "fill": fill}
     except Exception as exc:  # noqa: BLE001 - the conversion sniffs it again and reports what goes wrong
         log.info("sniff of %s failed: %s", src.name, exc)
         return {"src": str(src)}
@@ -1251,11 +1259,11 @@ def _prepare_document(task: dict[str, Any]) -> dict[str, Any]:
         keep: dict[str, Any] = {"understood": understood}       # what the next run needs to skip it quickly
         if st_before is not None:
             keep["src_stat"] = _stat_key(st_before)
-        if set((conversion or {}).get("branches") or {}) == {"photo"}:
+        if set((conversion or {}).get("branches") or {}) == {"photo"} or d.picture:
             keep["photo_facts"] = photo_facts(text)
         return {"status": "prepared", "src": str(src), "idx_dir": str(idx_dir), "sha": sha, "keep": keep,
                 **({"described": described} if described else {}),
-                **({"picture": True} if route == "photograph" and task.get("picture_model") else {}),
+                **({"picture": True} if (route == "photograph" or d.picture) and task.get("picture_model") else {}),
                 "nodes": len(nodes), "markdown": how, "convert_s": convert_s, "chunk_s": chunk_s,
                 "profile_s": prof_s, "conversion": conversion, "understood": understood,
                 "elapsed_s": round(time.perf_counter() - t0, 2)}

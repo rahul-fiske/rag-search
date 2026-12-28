@@ -20,7 +20,7 @@ from typing import Any
 
 from .. import maps, models
 from ..paths import META_FILE, Paths
-from . import describe, faces, pictures
+from . import describe, faces, photo, pictures
 
 STEPS = ("described", "faces", "pictures", "places", "details")
 EXAMPLES = 5
@@ -106,10 +106,12 @@ def report(paths: Paths, collection: str = "") -> dict[str, Any]:
             if branches == {"timeline"}:
                 c["timelines"] += 1
                 continue
-            if branches != {"photo"}:
+            if branches == {"photo"}:
+                c["photographs"] += 1
+            else:
                 c["documents"] += 1
-                continue
-            c["photographs"] += 1
+                if not photo.is_picture(meta):                 # a page in one picture gets the same steps
+                    continue
             sha = str(meta.get("src_sha256") or "")
             rel = doc.relative_to(root)
             md = paths.markup / rel.parent / (rel.name + ".md")
