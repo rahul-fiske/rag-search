@@ -1139,7 +1139,10 @@ processes, runs without downloading models.
   `rag-search photos describe [--collection C] [--limit N] [--redo]` start such a run (`index_start` with `describe_limit`, and
   `describe_retry` to try the photographs the model failed on): progress is on the Indexing tab like every stage. There is no
   describe pass outside the runs any more.
-* **Quiet when it cannot**: a machine short of free memory, or without the model, leaves the photograph undescribed for now (no
+* **A smaller model when memory is short** (`describe.model_now`): when there is no room for the chosen model, the 4B describes if it is
+  downloaded and fits (about 7.1 GB free against 9.8 GB, headroom included). Its lines say which model wrote them; runs that still only
+  have room for it leave them alone (`describe.good_ids`), and the first run with room for the chosen model describes them again.
+* **Quiet when it cannot**: a machine short of free memory for both, or without the model, leaves the photograph undescribed for now (no
   failure; the `describe` stage event says why); a photograph the model could not describe is recorded in the cache's `failed` table
   for that model and prompt and is not tried again automatically (a run started with `--redo` tries it again), so nothing loops.
 * **What it writes**: lines in the photograph's *Photo details* section, marked as machine-written (`Looks like`, `Things seen`,

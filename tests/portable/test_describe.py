@@ -377,6 +377,46 @@ class DescribeIsAStepOfTheRunTests(InlineDescribeTests):
         for md in self.paths.markup.rglob("*.md"):
             self.assertIn("A tiger walks", md.read_text(encoding="utf-8"))           # the 8B's description stays
 
+    def test_the_smaller_model_describes_while_memory_is_short_and_the_chosen_one_replaces_it_later(self):
+        from rag_search.core.conversion import vlm
+
+        made: list[str] = []
+
+        class Reader(StandIn):
+            def __init__(self, model, **kw):
+                super().__init__()
+                self.worker, self.need = None, kw["need_gb"]
+                made.append(model)
+
+            def ensure_started(self):
+                vlm.memory_guard(self.need)
+                self.worker = self
+        big, small = models.DESCRIBE_MODELS
+
+        def run(free):
+            describe.close_shared()
+            with mock.patch.object(vlm, "available_memory_gb", return_value=free), mock.patch.object(vlm, "VlmReader", Reader), \
+                    mock.patch.object(models, "cache_state", return_value={"cached": True}):
+                return self.index()["describe"]["made"]
+        self.assertEqual(run(3.0), 0)                                                  # room for neither
+        self.assertEqual(run(8.0), 1)
+        text = next(self.paths.markup.rglob("p.md")).read_text(encoding="utf-8")
+        self.assertIn(f"- Described by: {describe.current_id(small)}", text)
+        n = len(made)
+        self.assertEqual((run(8.0), len(made)), (0, n))                                # still short: left as it is
+        self.assertEqual(describe.status(self.paths)["described_by_another_model"], 1)
+        self.assertEqual((run(20.0), made[-1]), (1, big))                              # room again: done by the chosen model
+        text = next(self.paths.markup.rglob("p.md")).read_text(encoding="utf-8")
+        self.assertIn(f"- Described by: {describe.current_id(big)}", text)
+        self.assertEqual(text.count("Described by:"), 1)
+
+    def test_a_cached_description_needs_no_picture(self):
+        self.index()
+        describe._SHARED = self.model
+        with mock.patch.object(describe, "render", side_effect=AssertionError("not needed")):
+            self.index(rebuild=True, force_md=True)
+        self.assertIn("A tiger walks", next(self.paths.markup.rglob("p.md")).read_text(encoding="utf-8"))
+
     def test_a_failure_is_tried_again_only_when_asked(self):
         describe._SHARED = StandIn(reply="")
         self.index()

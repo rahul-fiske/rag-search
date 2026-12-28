@@ -18,7 +18,8 @@ Describing is a step of the photograph's own way through a run, after 3.9 Faces 
 photograph is described, then chunked and embedded once, complete, and published with everything else.  The model of several
 GB is held by one process, the run's own: 3.0 Sniff has sorted the files by kind before the run, and the photographs are
 converted one after another there (``indexer.by_kind``), and the model is released before the embedder loads.  A machine
-short of memory, or without the model, leaves the description missing, a fact like any other: the photograph is indexed with
+short of memory for the chosen model uses the smaller one when that fits (``model_now``), and a later run with more memory
+replaces what it wrote; without room for either, or without the model, the description is left missing, a fact like any other: the photograph is indexed with
 what it has, and a later run that can describe it converts it again (``indexer._fills_description``).
 A photograph described by another model or prompt is described again by the next runs, at most ``PER_RUN`` a run (the rest
 wait: the run publishes, and the indexer daemon starts another while some are left); ``rag-search photos describe`` and the
@@ -216,14 +217,6 @@ def forget_failure(paths: Paths, sha: str, made_by: str) -> None:
         con.execute("delete from failed where sha = ? and id = ?", (sha, made_by))
 
 
-def restore_lines(paths: Paths, sha: str) -> list[str]:
-    """The description lines of a photograph that was described before with the current model and prompt, from the cache
-    (so converting it again does not run the model); [] when there is none."""
-    made_by = current_id()
-    rec = cached(paths, sha, made_by)
-    return lines(rec, made_by) if rec else []
-
-
 # ── the photographs ──────────────────────────────────────────────────────────
 
 _SECTION_RE = photo._BLOCK_RE         # one definition of where the section ends (see photo.py)
@@ -329,6 +322,7 @@ def status(paths: Paths, collection: str = "") -> dict[str, Any]:
 
 PER_RUN = 500                        # photographs a run describes again at most (about 20 minutes with the 8B model)
 _SHARED: Any = None                  # this process's reader of the describe model (tests put a stand-in here)
+_SHARED_MODEL = ""                   # and the model it was made for
 
 
 def inline_ready() -> str:
@@ -345,24 +339,55 @@ def inline_ready() -> str:
     return ""
 
 
-def shared_reader() -> Any:
-    """The reader of the describe model in this process, made on first use (the model loads on the first photograph)."""
-    global _SHARED
+def _fits(model: str) -> bool:
+    """Is there memory for *model* now (its weights, working memory and the reader's headroom)?  True when unknown."""
+    from .conversion import vlm
+
+    free = vlm.available_memory_gb()
+    return free is None or free >= models.describe_need_gb(model) + vlm.MEMORY_HEADROOM_GB
+
+
+def model_now() -> str:
+    """The model that can describe photographs now: the chosen one when there is memory for it, else the first smaller one of
+    ``DESCRIBE_MODELS`` that is downloaded and fits (its descriptions say so, and a later run with more memory replaces
+    them); "" when none fits."""
+    chosen = models.describe_selection()[0]
+    if _SHARED is not None and not _SHARED_MODEL:             # a stand-in (tests)
+        return chosen
+    if _SHARED is not None and getattr(_SHARED, "worker", None) is not None:
+        return _SHARED_MODEL                                  # loaded already: it stays for the run
+    if _fits(chosen):
+        return chosen
+    smaller = models.DESCRIBE_MODELS[models.DESCRIBE_MODELS.index(chosen) + 1:] if chosen in models.DESCRIBE_MODELS else ()
+    return next((m for m in smaller if models.cache_state(m)["cached"] and _fits(m)), "")
+
+
+def good_ids(model: str) -> list[str]:
+    """The descriptions a run that has *model* leaves as they are: the chosen model's and, when it is not that one, its own."""
+    return list(dict.fromkeys([current_id(), current_id(model)] if model else [current_id()]))
+
+
+def shared_reader() -> tuple[Any, str]:
+    """This process's reader of the describe model, made on first use (the model loads on the first photograph), and the
+    model it has.  While none is loaded the model is chosen anew each time: memory may have become free."""
+    global _SHARED, _SHARED_MODEL
+    model = model_now() or models.describe_selection()[0]     # none fits: the chosen one's memory check says how much is missing
+    if _SHARED is not None and _SHARED_MODEL and _SHARED_MODEL != model:
+        close_shared()
     if _SHARED is None:
         from .conversion import vlm
 
-        model, need = models.describe_choice()
-        _SHARED = vlm.VlmReader(model, style="instruct", need_gb=need)
-    return _SHARED
+        _SHARED, _SHARED_MODEL = vlm.VlmReader(model, style="instruct", need_gb=models.describe_need_gb(model)), model
+    return _SHARED, model
 
 
 def close_shared() -> None:
     """Release the model (the run calls this when the image files are done, before the embedder loads)."""
-    global _SHARED
+    global _SHARED, _SHARED_MODEL
     if _SHARED is not None:
         with contextlib.suppress(Exception):
             _SHARED.close()
-        _SHARED = None
+    _SHARED, _SHARED_MODEL = None, ""
 
 
 def lines_in(section: str) -> list[str]:
@@ -380,45 +405,49 @@ def for_indexing(paths: Paths, src: Path, sha: str, *, retry: bool = False) -> t
 
     info: dict[str, Any] = {"described": "", "why": "", "seconds": 0.0}
     made_by = current_id()
-    tmp = Path(tempfile.mkdtemp(prefix="rag-describe-"))
-    out: list[str] = []
-    try:
-        try:
-            image = render(src, tmp / "p.png")
-        except Exception as exc:  # noqa: BLE001 - a picture that cannot be rendered has no face count and no description
-            info["why"] = f"the picture could not be rendered ({type(exc).__name__})"
-            return restore_lines(paths, sha), info
-        rec = cached(paths, sha, made_by)
-        if rec is not None:
+    rec = cached(paths, sha, made_by)
+    if rec is not None:                              # nothing else is needed, not even the picture
+        info["described"] = "cache"
+        return lines(rec, made_by), info
+    if sha in failures(paths, made_by) and not retry:
+        info["why"] = "the model could not describe this photograph before"
+        return [], info
+    info["why"] = inline_ready()
+    if info["why"]:
+        return [], info
+    reader, model = shared_reader()
+    if (by := current_id(model)) != made_by:         # the smaller model, for now
+        made_by = by
+        if (rec := cached(paths, sha, made_by)) is not None:
             info["described"] = "cache"
-        elif sha in failures(paths, made_by) and not retry:
+            return lines(rec, made_by), info
+        if sha in failures(paths, made_by) and not retry:
             info["why"] = "the model could not describe this photograph before"
+            return [], info
+    t0 = time.perf_counter()
+    try:
+        reader.ensure_started()                      # short of memory: said before the picture is prepared for nothing
+        with tempfile.TemporaryDirectory(prefix="rag-describe-", ignore_cleanup_errors=True) as tmp:
+            try:
+                image = render(src, Path(tmp) / "p.png")
+            except Exception as exc:  # noqa: BLE001 - a picture that cannot be rendered has no description
+                info["why"] = f"the picture could not be rendered ({type(exc).__name__})"
+                return [], info
+            rec = describe_image(reader, image)
+        if rec["description"]:
+            remember(paths, sha, made_by, rec)
+            forget_failure(paths, sha, made_by)
+            info["described"] = "model"
         else:
-            info["why"] = inline_ready()
-            if not info["why"]:
-                t0 = time.perf_counter()
-                try:
-                    rec = describe_image(shared_reader(), image)
-                    if rec["description"]:
-                        remember(paths, sha, made_by, rec)
-                        forget_failure(paths, sha, made_by)
-                        info["described"] = "model"
-                    else:
-                        remember_failure(paths, sha, made_by, "the model wrote no description")
-                        info["why"], rec = "the model wrote no description", None
-                except vlm.ReaderUnavailable as exc:      # short of memory (or the reader cannot start): not this photograph's fault
-                    info["why"], rec = str(exc), None
-                except vlm.ReaderError as exc:
-                    remember_failure(paths, sha, made_by, str(exc)[:200])
-                    info["why"], rec = f"the model failed on it ({str(exc)[:120]})", None
-                info["seconds"] = round(time.perf_counter() - t0, 2)
-        if rec is not None:
-            out = lines(rec, made_by)
-        return out, info
-    finally:
-        import shutil
-
-        shutil.rmtree(tmp, ignore_errors=True)
+            remember_failure(paths, sha, made_by, "the model wrote no description")
+            info["why"], rec = "the model wrote no description", None
+    except vlm.ReaderUnavailable as exc:             # short of memory (or the reader cannot start): not this photograph's fault
+        info["why"], rec = str(exc), None
+    except vlm.ReaderError as exc:
+        remember_failure(paths, sha, made_by, str(exc)[:200])
+        info["why"], rec = f"the model failed on it ({str(exc)[:120]})", None
+    info["seconds"] = round(time.perf_counter() - t0, 2)
+    return (lines(rec, made_by) if rec else []), info
 
 
 # ── the work ─────────────────────────────────────────────────────────────────

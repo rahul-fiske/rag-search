@@ -569,7 +569,8 @@ def _fills_description(task: dict[str, Any], kind: str, md_path: Path, sha: str,
     except OSError:
         return False
     made_by = describe.current_id()
-    if describe.described_by(describe.section_of(text)[0]) == made_by or not _is_photo_doc(idx_dir, text):
+    if (describe.described_by(describe.section_of(text)[0]) in (task.get("describe_ok") or [made_by])
+            or not _is_photo_doc(idx_dir, text)):
         return False                       # described by the current model and prompt (another one's is done again)
     return bool(task.get("describe_retry")) or sha not in describe.failures(get_paths(), made_by)
 
@@ -949,7 +950,7 @@ def quick_skip(task: dict[str, Any], roots: SourceRoots, ctx: dict[str, Any]) ->
         facts = meta.get("photo_facts")
         if not isinstance(facts, dict):
             return None
-        if (task.get("describe_ready") and facts.get("described_by") != ctx.get("describe_id")
+        if (task.get("describe_ready") and facts.get("described_by") not in (task.get("describe_ok") or [ctx.get("describe_id")])
                 and sha not in ctx.get("describe_failed", ())):
             if ctx.get("describe_quota", 0) > 0:   # its description can be made now (a run makes PER_RUN at most)
                 ctx["describe_quota"] -= 1
@@ -2069,9 +2070,11 @@ def run_index(
             ext = s_.suffix.lower().lstrip(".") or "(none)"
             conv.files[ext] = conv.files.get(ext, 0) + 1
         try:                               # can a photograph be described in this run (an undescribed one is then redone)?
-            describe_ready = not describe.inline_ready()
+            describe_model = "" if describe.inline_ready() else describe.model_now()
+            describe_ok = describe.good_ids(describe_model)       # a smaller model's are left alone while only it fits
         except Exception:  # noqa: BLE001 - not knowing is "no"
-            describe_ready = False
+            describe_model, describe_ok = "", []
+        describe_ready = bool(describe_model)
         faces_ready = not faces.available(paths)       # the face models are here: a photograph's faces are found (3.9)
         picture_model = pictures.selected()            # 5.2: a photograph's picture vector, when the model is here
         picture_why = pictures.ready(picture_model)
@@ -2086,6 +2089,7 @@ def run_index(
             "model": model, "ocr": ocr,
             "stage_log": str(stage_log) if stage_log else None,
             "describe_ready": describe_ready,
+            "describe_ok": describe_ok,
             "faces_ready": faces_ready,
             "picture_model": picture_model,
         } for s in todo]

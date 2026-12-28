@@ -386,8 +386,12 @@ def set_describe_auto(paths: Paths, on: bool) -> None:
 def describe_choice() -> tuple[str, float]:
     """(model id, GB the process needs) of the photo describer."""
     mid = describe_selection()[0]
-    spec = vlm_find(READER, mid)
-    return mid, (spec.mem_gb if spec else 4.0) + VLM_OVERHEAD_GB
+    return mid, describe_need_gb(mid)
+
+
+def describe_need_gb(model_id: str) -> float:
+    spec = vlm_find(READER, model_id)
+    return (spec.mem_gb if spec else 4.0) + VLM_OVERHEAD_GB
 
 
 def set_describe_model(paths: Paths, model_id: str) -> None:
