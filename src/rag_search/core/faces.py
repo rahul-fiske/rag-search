@@ -567,10 +567,12 @@ class Store:
         return yes, no
 
     def version(self) -> tuple[int, ...]:
-        """Changes when anything in the store changes (what a cached view of it is keyed by)."""
+        """Changes when anything in the store changes (what a cached view of it is keyed by).  An empty write-ahead log says
+        nothing: SQLite makes a new one, with a new time, whenever the store is opened and no one else has it open."""
         out = []
         for suffix in ("", "-wal"):
             with contextlib.suppress(OSError):
                 st = os.stat(str(self.path) + suffix)
-                out += [st.st_mtime_ns, st.st_size]
+                if st.st_size:
+                    out += [st.st_mtime_ns, st.st_size]
         return tuple(out)

@@ -54,6 +54,7 @@ class Who:
     _clusters: list[list[int]] | None = None
     _photos: dict[int, set[str]] | None = None
     _in: dict[str, list[str]] | None = None
+    _lock: threading.Lock = field(default_factory=threading.Lock)      # the groups are worked out once, however many ask
 
     def _index(self) -> None:
         sha_of = dict(zip((int(f) for f in self.ids), self.shas))
@@ -79,9 +80,10 @@ class Who:
 
     def clusters(self) -> list[list[int]]:
         """The unnamed faces in groups of faces close to each other, the largest first (each group by face id)."""
-        if self._clusters is None:
-            self._clusters = _cluster(self)
-        return self._clusters
+        with self._lock:
+            if self._clusters is None:
+                self._clusters = _cluster(self)
+            return self._clusters
 
 
 def work_out(store: faces.Store) -> Who:
@@ -95,39 +97,42 @@ def work_out(store: faces.Store) -> Who:
     refs = [(f, p) for f, p in yes.items() if f in row and p in names]
     for f, p in refs:
         who.person[f] = (p, "you", 1.0)
-    people = sorted({p for _f, p in refs})
     good = (px >= MIN_PX) & (score >= MIN_SCORE)
-    if people:
-        ref_rows = np.array([row[f] for f, _p in refs])
-        ref_person = np.array([people.index(p) for _f, p in refs])
-        best = np.full((len(ids), len(people)), -1.0, dtype=np.float32)
+    if refs:
+        refs.sort(key=lambda r: r[1])                            # one person's labelled faces side by side, for reduceat
+        ref_vecs = vecs[[row[f] for f, _p in refs]].T
+        ref_person = np.array([p for _f, p in refs])
+        people, first = np.unique(ref_person, return_index=True)
+        best = np.empty((len(ids), len(people)), dtype=np.float32)
         for start in range(0, len(ids), 4096):                   # face x labelled face, a block at a time
-            sims = vecs[start:start + 4096] @ vecs[ref_rows].T
-            for k in range(len(people)):
-                cols = ref_person == k
-                best[start:start + 4096, k] = sims[:, cols].max(axis=1)
+            best[start:start + 4096] = np.maximum.reduceat(vecs[start:start + 4096] @ ref_vecs, first, axis=1)
+        col = {int(p): k for k, p in enumerate(people)}
         for f, p in no:
-            if f in row and p in people:
-                best[row[f], people.index(p)] = -1.0
-        order = np.argsort(-best, axis=1)
-        for i, f in enumerate(ids):
-            f = int(f)
+            if f in row and p in col:
+                best[row[f], col[p]] = -1.0
+        every = np.arange(len(ids))
+        k1 = best.argmax(axis=1)
+        s1 = best[every, k1].astype(np.float64)
+        best[every, k1] = -np.inf                                # ... and the best of the others
+        s2 = best.max(axis=1).astype(np.float64) if len(people) > 1 else np.full(len(ids), -1.0)
+        auto = (s1 >= MATCH) & (s1 - s2 >= MARGIN) & good
+        # a tiny face or an unsure box is never guessed at
+        guess = ~auto & (s1 >= SUGGEST) & (px >= MIN_PX) & (score >= faces.SURE_SCORE)
+        for i in np.flatnonzero(auto | guess):
+            f, p, sim = int(ids[i]), int(people[k1[i]]), round(float(s1[i]), 3)
             if f in who.person:
                 continue
-            k1 = int(order[i, 0])
-            s1 = float(best[i, k1])
-            s2 = float(best[i, order[i, 1]]) if len(people) > 1 else -1.0
-            if s1 >= MATCH and s1 - s2 >= MARGIN and good[i]:
-                who.person[f] = (people[k1], "auto", round(s1, 3))
-            elif s1 >= SUGGEST and px[i] >= MIN_PX and score[i] >= faces.SURE_SCORE:    # a tiny face or an unsure box is never guessed at
-                who.suggest[f] = (people[k1], round(s1, 3))
-    who.unknown = [int(f) for i, f in enumerate(ids) if good[i] and int(f) not in who.person]
+            if auto[i]:
+                who.person[f] = (p, "auto", sim)
+            else:
+                who.suggest[f] = (p, sim)
+    who.unknown = [f for f in ids[good].tolist() if f not in who.person]
     return who
 
 
 def _groups(v: np.ndarray, idx: list[int], threshold: float) -> list[list[int]]:
     """*idx* (rows of *v*) joined into groups: two faces closer than *threshold* are in one group, directly or through others."""
-    parent = {i: i for i in idx}
+    parent = list(range(len(idx)))
 
     def root(a: int) -> int:
         while parent[a] != a:
@@ -137,16 +142,16 @@ def _groups(v: np.ndarray, idx: list[int], threshold: float) -> list[list[int]]:
 
     sub = v[idx]
     for start in range(0, len(idx), 2048):
-        sims = sub[start:start + 2048] @ sub.T
-        ii, jj = np.nonzero(sims >= threshold)
-        for a, b in zip(ii + start, jj):
-            if a < b:
-                ra, rb = root(idx[int(a)]), root(idx[int(b)])
-                if ra != rb:
-                    parent[rb] = ra
+        close = sub[start:start + 2048] @ sub[start:].T >= threshold      # each pair once: only the faces from here on
+        ii, jj = np.divmod(np.flatnonzero(close), close.shape[1])
+        later = ii < jj
+        for a, b in zip((ii[later] + start).tolist(), (jj[later] + start).tolist()):
+            ra, rb = root(a), root(b)
+            if ra != rb:
+                parent[rb] = ra
     out: dict[int, list[int]] = defaultdict(list)
-    for i in idx:
-        out[root(i)].append(i)
+    for n, i in enumerate(idx):
+        out[root(n)].append(i)
     return list(out.values())
 
 
@@ -186,7 +191,7 @@ def who(paths: Paths) -> Who | None:
         if hit and hit[0] == ver:
             return hit[1]
         w = work_out(st)
-        _CACHE[key] = (st.version(), w)
+        _CACHE[key] = (ver, w)                               # as it was before the work: a change made meanwhile is seen next time
         return w
 
 

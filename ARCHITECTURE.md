@@ -1182,7 +1182,8 @@ who      every other face -> the nearest labelled person, when clearly theirs   
   People store changes, its Markdown and index entry are not touched, nothing is converted, chunked or embedded again, and the
   stage event says `earlier`. So the first run after the models are installed looks at every photograph once (about 0.1 s each, in
   the pool processes), and no separate scan exists.
-* **Who each face is** (`people.work_out`, cached per process until the store changes): a face you labelled is that person.
+* **Who each face is** (`people.work_out`, cached per process until the store changes, `Store.version`: well under a second for tens of
+  thousands of faces): a face you labelled is that person.
   Any other face takes the person whose closest labelled face is closest (cosine), when that is at least 0.40 (OpenCV's line for
   "same person" is 0.363), at least 0.06 ahead of the next person (relatives look alike), the face is at least 40 px and the
   finder sure of it (0.85), and you have not said it is not that person. From 0.363 (and the same size and score) it is a suggestion, asked about under the
@@ -1213,6 +1214,10 @@ who      every other face -> the nearest labelled person, when clearly theirs   
   request (`/api/people/batch`, one transaction) and the matching of every face is worked out again once (it takes a moment with
   tens of thousands of faces), not after every click. *Discard* drops the queue; leaving the page with changes unsaved asks first.
   Naming a group of faces under *Who is this?* and renaming people still save at once.
+* **The tab never waits in silence** (`people.js`): its cards are asked for together and say *Loading* until they are there, a
+  button that saves says *Saving* and cannot be pressed twice, and a corner of the tab says what is going on. A group that is
+  named leaves the list at once and the matches are brought up to date behind it, keeping whatever is being typed; it comes
+  back if the save fails. Only the newest answer of each kind is drawn.
 * **A photograph whose section was split** (fixed in 4.0.0.dev36): an earlier version wrote the description lines after a blank
   line inside the "Photo details" list. The section ended at the blank line, so the photograph looked like a *photographed
   page* and was never looked at for faces (about 4,700 of 20,000 in one collection). `photo._BLOCK_RE` now takes a blank line

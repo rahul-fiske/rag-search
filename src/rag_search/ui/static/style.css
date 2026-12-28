@@ -506,6 +506,7 @@ table.cost tr.total td { border-top: 1px solid var(--line); }
 .face-actions .btn.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .pendbar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 10px; padding: 8px 14px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--panel); box-shadow: 0 6px 24px rgba(0,0,0,.25); }
 .pv-pend { display: flex; align-items: center; gap: 10px; padding: 0 14px; } .pv-pend:empty { display: none; }
+.people-status { position: fixed; left: 18px; bottom: 18px; z-index: 20; }
 .facebox { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .face-actions { display: flex; gap: 2px; }
 .btn.tiny { padding: 0 6px; font-size: 12px; line-height: 18px; }

@@ -106,6 +106,84 @@ class WhoTests(PeopleCase):
         self.st.label([a1], self.st.person_id("Avni", create=True))
         self.assertIsNot(people.who(self.paths), first)
 
+    def test_who_is_kept_when_nobody_else_has_the_store_open(self):
+        (a1,) = self.photo("s1", like(A))
+        self.st.close()                                        # the dashboard's case: SQLite makes a new, empty log at every opening
+        with mock.patch.object(people, "work_out", wraps=people.work_out) as work:
+            first = people.who(self.paths)
+            people.overview(self.paths)
+            people.cluster_view(self.paths)
+            people.photo_of_face(self.paths, a1)
+            self.assertIs(people.who(self.paths), first)
+            self.assertEqual(work.call_count, 1)
+            with faces.Store(self.paths) as st:
+                avni = st.person_id("Avni", create=True)
+                st.label([a1], avni)
+            self.assertEqual(people.who(self.paths).person[a1][0], avni)
+            people.person_view(self.paths, avni)
+            self.assertEqual(work.call_count, 2)               # once more for the change, not once per question
+
+    def test_a_change_made_while_who_is_worked_out_is_seen_the_next_time(self):
+        (a1,) = self.photo("s1", like(A))
+        real = people.work_out
+
+        def and_someone_names_a_face(store):
+            w = real(store)
+            self.st.label([a1], self.st.person_id("Avni", create=True))
+            return w
+        with mock.patch.object(people, "work_out", and_someone_names_a_face):
+            self.assertNotIn(a1, people.who(self.paths).person)
+        self.assertIn(a1, people.who(self.paths).person)
+
+    def test_every_face_gets_what_the_rules_say_one_face_at_a_time(self):
+        rng = np.random.default_rng(3)
+        bases = [unit(rng.normal(size=128)) for _ in range(5)]
+        bases.append(unit(bases[0] + 0.6 * bases[1]))          # a relative: close to two people
+        ids = []
+        for n in range(240):
+            v = unit(bases[n % 6] + rng.uniform(0.2, 2.6) * unit(rng.normal(size=128)))
+            ids += self.photo(f"r{n}", v, px=int(rng.choice([20, 39, 40, 120])), score=float(rng.choice([0.75, 0.82, 0.93])))
+        who = [self.st.person_id(f"P{k}", create=True) for k in range(6)]
+        for n in rng.permutation(60):                          # labelled in no order of people
+            self.st.label([ids[n]], who[(n * 5) % 6])
+        for n in range(60, 120, 3):
+            self.st.reject(ids[n], who[n % 6])
+        w = people.work_out(self.st)
+        fid, vecs, _shas, px, score = self.st.vectors()
+        yes, no = self.st.labels()
+        at = {int(f): i for i, f in enumerate(fid)}
+        named, guessed = {}, {}
+        for f, i in at.items():
+            if f in yes:
+                named[f] = (yes[f], "you")
+                continue
+            sims = sorted(((-1.0 if (f, p) in no else max(float(vecs[i] @ vecs[at[r]]) for r, q in yes.items() if q == p), p) for p in who), reverse=True)
+            (s1, p1), (s2, _p2) = sims[:2]
+            if s1 >= people.MATCH and s1 - s2 >= people.MARGIN and px[i] >= people.MIN_PX and score[i] >= people.MIN_SCORE:
+                named[f] = (p1, "auto")
+            elif s1 >= people.SUGGEST and px[i] >= people.MIN_PX and score[i] >= faces.SURE_SCORE:
+                guessed[f] = p1
+        self.assertTrue(guessed and sum(h == "auto" for _p, h in named.values()) > 10)
+        self.assertEqual({f: v[:2] for f, v in w.person.items()}, named)
+        self.assertEqual({f: v[0] for f, v in w.suggest.items()}, guessed)
+        self.assertEqual(w.unknown, [f for f, i in at.items() if f not in named and px[i] >= people.MIN_PX and score[i] >= people.MIN_SCORE])
+
+    def test_the_groups_are_worked_out_once_however_many_ask(self):
+        import threading
+
+        self.photo("s1", like(A, .1), like(A, .1), like(B, .1))
+        w = people.work_out(self.st)
+        real = people._cluster
+
+        def slow(x):
+            time.sleep(0.05)
+            return real(x)
+        with mock.patch.object(people, "_cluster", side_effect=slow) as work:
+            ts = [threading.Thread(target=w.clusters) for _ in range(4)]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+        self.assertEqual(work.call_count, 1)
+
 
 class NamesTests(PeopleCase):
     def test_renaming_is_one_row_and_a_taken_name_merges_on_request(self):
