@@ -3,8 +3,8 @@
    (<home>/people.sqlite), never in the photographs or the index; see core/faces.py and core/people.py. */
 (function () {
   let refs = {}, data = null, clusters = null, person = null, skip = 0, ticks = 0;
-  const off = new Set();          // faces left out of the next "Name" (clicked in a group of look-alikes)
-  const hidden = new Set();       // groups skipped for now (by their first face)
+  const picked = new Set();       // faces selected in the groups of look-alikes: the next "Name" is for them
+  const hidden = new Set();       // groups skipped for now (by their key, see keyOf)
 
   /* What the page is doing, said in a corner of the tab until it is done ("Saving…", "Updating the matches…"). */
   const doing = new Map();
@@ -27,14 +27,17 @@
   /* The answers are asked for together and may come back out of order: only the newest question of each kind is shown. */
   const asked = {};
   const ask = kind => { const n = asked[kind] = (asked[kind] || 0) + 1; return () => asked[kind] === n; };
-  /* Draw a card again without taking away the field being typed in (fields carry data-k), nor moving it on the screen. */
-  function redraw(card, draw) {
-    const a = document.activeElement, k = a && card.contains(a) && a.dataset.k, top = k && a.getBoundingClientRect().top;
-    const at = k ? [a.selectionStart, a.selectionEnd] : null;
+  /* Draw a card again without taking away the field being typed in (fields carry data-k), nor moving it on the screen. A block
+     being worked on without a field in focus (*block*, its data-g) stays where it is too. */
+  function redraw(card, draw, block) {
+    const a = document.activeElement, k = a && card.contains(a) && a.dataset.k, at = k ? [a.selectionStart, a.selectionEnd] : null;
+    const find = (what, v) => v ? [...card.querySelectorAll(`[data-${what}]`)].find(x => x.dataset[what] === String(v)) : null;
+    const spot = () => { const el = find('g', block) || find('k', k); return el && el.getBoundingClientRect(); };
+    const was = spot(), seen = was && was.bottom > 0 && was.top < window.innerHeight;
     draw();
-    const b = k && [...card.querySelectorAll('[data-k]')].find(x => x.dataset.k === k);
-    if (!b) return;
-    b.focus({ preventScroll: true }); b.setSelectionRange(...at); window.scrollBy(0, b.getBoundingClientRect().top - top);
+    const b = find('k', k), now = spot();
+    if (b) { b.focus({ preventScroll: true }); b.setSelectionRange(...at); }
+    if (seen && now) window.scrollBy(0, now.top - was.top);
   }
   const wait = text => h('p', { class: 'muted' }, pill(text, 'warn', true));
 
@@ -197,10 +200,10 @@
     if (person && !person.loading) renderPerson();            // its aliases are part of this answer
   }
   async function loadClusters() {
-    const saved = [...named].filter(([, state]) => state === 'saved').map(([key]) => key);      // this answer already knows of these
+    const saved = [...named].filter(([, state]) => state === 'saved').map(([f]) => f);          // this answer already knows of these
     const newest = ask('clusters'), r = await api('people/clusters?limit=20&skip=' + skip);
     if (!newest()) return;
-    saved.forEach(key => named.delete(key));
+    saved.forEach(f => named.delete(f));
     clusters = r.ok === false ? { error: r.error } : r; renderClusters();
   }
   async function loadPerson(id) {
@@ -268,40 +271,68 @@
   /* ---- who is this: faces nobody is matched to, in groups of look-alikes ---- */
   // a group shows its first faces; "Show more" adds the rest, and Name applies only to the faces on show
   const expanded = new Set();
-  const named = new Map();        // groups just named (by their first face): "saving", then "saved" until the list is read again
+  const named = new Map();        // faces just named: "saving", then "saved" until the list is read again
   const typed = new Map();        // names typed but not given yet, by group, so that a refresh does not lose them
-  const shownFaces = c => expanded.has(c.faces[0]) ? c.faces.concat(c.more || []) : c.faces;
-  const renderClusters = () => redraw(refs.clusters, drawClusters);
+  /* A group is known by its first face.  When some of its faces are named the rest come back as a group with another first face:
+     they keep the key, so that the group stays open, in its place, with what was typed. */
+  const keys = new Map();         // face -> the key of the group it was in when some of that group were named
+  let working = null;             // the key of the group last clicked in
+  function keyed(list) {
+    const used = new Set();
+    return list.map(c => {
+      const old = c.faces.concat(c.more || []).map(f => keys.get(f)).find(k => k && !used.has(k)), key = old || c.faces[0];
+      used.add(key);
+      return Object.assign({}, c, { key });
+    });
+  }
+  const shownFaces = c => (expanded.has(c.key) ? c.faces.concat(c.more || []) : c.faces).filter(f => !named.has(f));
+  const renderClusters = () => redraw(refs.clusters, drawClusters, working);
   function drawClusters() {
     const ro = readOnly();
     if (!clusters) { fill(refs.clusters, h('div', { class: 'card-head' }, h('h2', null, 'Who is this?')), wait('Loading the faces\u2026')); return; }
     if (clusters.error) { fill(refs.clusters, h('div', { class: 'notice bad' }, clusters.error)); return; }
-    const shown = (clusters.clusters || []).filter(c => !hidden.has(c.faces[0]) && !named.has(c.faces[0]));
+    const shown = keyed(clusters.clusters || []).filter(c => !hidden.has(c.key) && shownFaces(c).length);
     const body = shown.length ? shown.map(c => {
-      const key = c.faces[0];
+      const key = c.key, faces = shownFaces(c), chosen = () => faces.filter(f => picked.has(f));
       const input = h('input', { type: 'text', list: 'people-names', placeholder: 'Name (new or existing)', disabled: ro, 'data-k': 'c' + key, value: typed.get(key) || '',
         style: { width: '220px' }, on: { input: () => typed.set(key, input.value) } });
-      // the group leaves the list at once, so the next one can be named; it comes back if it could not be saved
+      // the named faces leave the list at once, so the next ones can be named; they come back if they could not be saved
       const name = async () => {
         const n = input.value.trim(); if (!n) { input.focus(); return; }
-        const ids = shownFaces(c).filter(f => !off.has(f));
-        if (!ids.length) { toast('Every face of this group is left out', 'bad'); return; }
-        named.set(key, 'saving'); renderClusters();
+        const some = chosen(), ids = some.length ? some : faces, all = c.faces.concat(c.more || []);
+        working = key; all.forEach(f => keys.set(f, key));
+        ids.forEach(f => named.set(f, 'saving')); typed.delete(key); input.value = ''; renderClusters();
         const r = await during('Saving\u2026', () => act('people/name', { name: n, faces: ids }, `Saved: ${ids.length} face(s) named ${n}`));
-        if (r.ok === false) { named.delete(key); renderClusters(); return; }
-        named.set(key, 'saved'); typed.delete(key); c.faces.concat(c.more || []).forEach(f => off.delete(f));
+        if (r.ok === false) { ids.forEach(f => named.delete(f)); if (!typed.get(key)) typed.set(key, n); renderClusters(); return; }
+        ids.forEach(f => { named.set(f, 'saved'); picked.delete(f); });
         refreshAll();
       };
       input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); name(); } });
-      return h('div', { class: 'cluster' },
-        h('div', { class: 'faces' }, shownFaces(c).map(f => faceWithPhoto(f, { class: 'face' + (off.has(f) ? ' off' : ''), title: off.has(f) ? 'left out: click to put back' : 'click to leave this face out',
-          on: { click: e => { off.has(f) ? off.delete(f) : off.add(f); e.target.classList.toggle('off', off.has(f)); } } })),
-          c.more && c.more.length && !expanded.has(c.faces[0])
-            ? h('button', { class: 'btn small', style: { alignSelf: 'center' }, title: 'show them all, to leave out the ones that are someone else', on: { click: () => { expanded.add(c.faces[0]); renderClusters(); } } }, `Show ${num(c.more.length)} more like these`)
+      const nameBtn = h('button', { class: 'btn small primary', disabled: ro, on: { click: name } });
+      const clear = h('button', { class: 'btn small', on: { click: () => pick(() => faces.forEach(f => picked.delete(f))) } }, 'Clear');
+      const every = h('button', { class: 'btn small', title: 'then click the few that are someone else', on: { click: () => pick(() => faces.forEach(f => picked.add(f))) } }, 'Select all');
+      const imgs = new Map();
+      // a click changes the face and the buttons in place: nothing is drawn again
+      const pick = change => { working = key; change(); mark(); };
+      const mark = () => {
+        const n = chosen().length;
+        imgs.forEach((img, f) => { img.classList.toggle('picked', picked.has(f)); img.title = picked.has(f) ? 'selected: click to take it out' : 'click to select this face'; });
+        nameBtn.textContent = n ? `Name ${num(n)} selected` : faces.length > 1 ? `Name all ${num(faces.length)} shown` : 'Name';
+        clear.classList.toggle('hidden', !n); every.classList.toggle('hidden', faces.length < 2 || n === faces.length);
+      };
+      const tiles = faces.map(f => {
+        const tile = faceWithPhoto(f, { class: 'face', on: { click: () => pick(() => { picked.has(f) ? picked.delete(f) : picked.add(f); }) } });
+        imgs.set(f, tile.querySelector('img'));
+        return tile;
+      });
+      mark();
+      return h('div', { class: 'cluster', 'data-g': key },
+        h('div', { class: 'faces' }, tiles,
+          c.more && c.more.length && !expanded.has(key)
+            ? h('button', { class: 'btn small', style: { alignSelf: 'center' }, title: 'show the rest of this group', on: { click: () => { working = key; expanded.add(key); renderClusters(); } } }, `Show ${num(c.more.length)} more like these`)
             : null),
-        h('div', { class: 'row', style: { marginTop: '6px', gap: '8px' } }, input,
-          h('button', { class: 'btn small primary', disabled: ro, on: { click: name } }, 'Name'),
-          h('button', { class: 'btn small', on: { click: () => { hidden.add(c.faces[0]); renderClusters(); } } }, 'Skip')));
+        h('div', { class: 'row cluster-bar' }, input, nameBtn, every, clear,
+          h('button', { class: 'btn small', on: { click: () => { hidden.add(key); renderClusters(); } } }, 'Skip')));
     }) : h('p', { class: 'muted' }, named.size ? 'Bringing the next faces\u2026' : clusters.total ? 'Nothing more to ask in this batch.' : 'No unnamed faces to ask about.');
     // the same Previous / Next 20 above and below the groups; at the bottom they also bring the top of the list back into view
     const nav = (down, below) => {
@@ -315,21 +346,55 @@
       h('div', { class: 'card-head' }, h('h2', null, 'Who is this?'),
         h('span', { class: 'muted small' }, clusters.total ? `${num(clusters.total)} group(s) of look-alike faces, ${num(clusters.faces)} faces` : ''),
         nav('div', false)),
-      h('p', { class: 'small muted', style: { margin: '0 0 6px' } }, 'Faces that look alike are shown together. Click a face that is someone else to leave it out (“Show more” lists the rest of a group), then give the name: it applies to the faces you see. Naming one group of a person is enough to start: the rest of their faces are matched from it.'),
+      h('p', { class: 'small muted', style: { margin: '0 0 6px' } }, 'Faces that look alike are shown together. Click the faces of one person to select them, then give the name: only the selected faces get it, and the others stay here. With none selected, the name is for all the faces you see (“Show more” lists the rest of a group). Naming one group of a person is enough to start: the rest of their faces are matched from it.'),
       body, nav('div', true));
   }
 
   /* ---- people ---- */
-  function renderPeople() {
-    const ps = data.people || [];
+  const groupsOf = id => (data && data.groups || []).filter(g => g.members.includes(id)).map(g => g.id);
+  /* A tick box for every group, for one person: *mine* (a Set of group ids) follows the ticks. */
+  const groupBoxes = (mine, ro) => (data.groups || []).length ? h('span', { class: 'group-boxes' }, data.groups.map(g =>
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: mine.has(g.id), disabled: ro, on: { change: e => { e.target.checked ? mine.add(g.id) : mine.delete(g.id); } } }), g.name)))
+    : h('span', { class: 'muted small' }, 'no groups yet: make one under Groups');
+  /* Save the other names and the groups of a person; both cards show them at once, the rest follows. */
+  async function savePerson(id, aliases, mine, btn) {
+    const r = await post('edit', { person: id, aliases, groups: [...mine] }, 'Saved', btn);
+    if (r.ok === false) return false;
+    const p = (data.people || []).find(x => x.id === id);
+    data.groups.forEach(g => { g.members = g.members.filter(m => m !== id).concat(r.groups.includes(g.id) ? [id] : []); });
+    if (p) { p.aliases = r.aliases; p.groups = data.groups.filter(g => r.groups.includes(g.id)).map(g => g.name); }
+    renderGroups();
+    return true;
+  }
+  let editing = null;             // the row being edited: { id, aliases, groups }, kept over a refresh
+  const renderPeople = () => redraw(refs.people, drawPeople);
+  function drawPeople() {
+    const ps = data.people || [], ro = readOnly();
+    const row = p => {
+      const e = editing && editing.id === p.id ? editing : null, cells = [];
+      if (e) {
+        const input = h('input', { type: 'text', 'data-k': 'row', value: e.aliases, placeholder: 'me, papa', 'aria-label': `other names of ${p.name}`, style: { width: '100%', minWidth: '140px' }, on: { input: () => { e.aliases = input.value; } } });
+        const save = async () => { if (await savePerson(p.id, e.aliases, e.groups, btn)) { if (editing === e) editing = null; renderPeople(); if (person && person.id === p.id && !person.loading) { fields = null; renderPerson(); } } };
+        const btn = h('button', { class: 'btn small primary', on: { click: save } }, 'Save');
+        const cancel = () => { editing = null; renderPeople(); };
+        const keysOf = ev => { if (ev.key === 'Enter') { ev.preventDefault(); save(); } else if (ev.key === 'Escape') { ev.preventDefault(); cancel(); } };
+        input.addEventListener('keydown', keysOf);
+        cells.push(input, groupBoxes(e.groups, ro), h('span', { class: 'row', style: { gap: '6px', flexWrap: 'nowrap', justifyContent: 'flex-end' } }, btn, h('button', { class: 'btn small', on: { click: cancel } }, 'Cancel')));
+      } else {
+        const open = () => { editing = { id: p.id, aliases: (p.aliases || []).join(', '), groups: new Set(groupsOf(p.id)) }; renderPeople(); const i = refs.people.querySelector('[data-k="row"]'); if (i) i.focus(); };
+        cells.push((p.aliases || []).join(', '), (p.groups || []).join(', '),
+          h('button', { class: 'btn tiny', disabled: ro, title: `other names and groups of ${p.name}`, 'aria-label': `Edit ${p.name}`, on: { click: open } }, 'Edit'));
+      }
+      return h('tr', { class: person && person.id === p.id ? 'sel' : '', 'data-g': 'p' + p.id },
+        h('td', null, h('a', { href: '#/people', on: { click: ev => { ev.preventDefault(); loadPerson(p.id); } } }, p.name)),
+        h('td', { class: e ? '' : 'muted' }, cells[0]), h('td', { class: e ? '' : 'muted' }, cells[1]),
+        h('td', { class: 'num' }, num(p.photos)), h('td', { class: 'num' }, `${num(p.labelled)} / ${num(p.auto)}`),
+        h('td', { class: 'num' }, p.suggested ? num(p.suggested) : ''), h('td', { class: 'num' }, cells[2]));
+    };
     fill(refs.people, h('div', { class: 'card-head' }, h('h2', null, 'People')),
       ps.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'plain' },
-        h('thead', null, h('tr', null, ['Name', 'Also called', 'Photographs', 'Faces named / matched', 'To check', 'Groups'].map((t, n) => h('th', { class: n >= 2 && n <= 4 ? 'num' : '' }, t)))),
-        h('tbody', null, ps.map(p => h('tr', { class: person && person.id === p.id ? 'sel' : '' },
-          h('td', null, h('a', { href: '#/people', on: { click: e => { e.preventDefault(); loadPerson(p.id); } } }, p.name)),
-          h('td', { class: 'muted' }, (p.aliases || []).join(', ')),
-          h('td', { class: 'num' }, num(p.photos)), h('td', { class: 'num' }, `${num(p.labelled)} / ${num(p.auto)}`),
-          h('td', { class: 'num' }, p.suggested ? num(p.suggested) : ''), h('td', { class: 'muted' }, (p.groups || []).join(', '))))))) :
+        h('thead', null, h('tr', null, ['Name', 'Also called', 'Groups', 'Photographs', 'Faces named / matched', 'To check', ''].map((t, n) => h('th', { class: n >= 3 && n <= 5 ? 'num' : '' }, t)))),
+        h('tbody', null, ps.map(row)))) :
         h('p', { class: 'muted' }, 'Nobody is named yet: give a name under “Who is this?”.'));
   }
 
@@ -349,7 +414,9 @@
     const aliases = (info.aliases || []).join(', ');
     const nameIn = h('input', { type: 'text', 'data-k': 'name', value: edited(p.id, 'name', p.name), disabled: ro, style: { width: '200px' } });
     const aliasIn = h('input', { type: 'text', 'data-k': 'aliases', value: edited(p.id, 'aliases', aliases), placeholder: 'me, papa', disabled: ro, style: { width: '200px' } });
-    fields = { id: p.id, name: nameIn, name0: p.name, aliases: aliasIn, aliases0: aliases };
+    const now = groupsOf(p.id), key = ids => [...ids].sort().join(), kept = fields && fields.id === p.id && key(fields.mine) !== fields.mine0;
+    const mine = kept ? fields.mine : new Set(now);
+    fields = { id: p.id, name: nameIn, name0: p.name, aliases: aliasIn, aliases0: aliases, mine, mine0: key(now) };
     const rename = async e => {
       const btn = e.currentTarget;
       const n = nameIn.value.trim(); if (!n || n === p.name) return;
@@ -361,7 +428,7 @@
       if (r.ok === false) { toast(r.error || 'failed', 'bad'); return; }
       toast('Saved', 'ok'); fields = null; refreshAll(); if (r.merged_into) loadPerson(r.merged_into);
     };
-    const saveAliases = async e => { const r = await post('aliases', { person: p.id, aliases: aliasIn.value }, 'Saved', e.currentTarget); if (r.ok !== false) fields = null; };
+    const saveDetails = async e => { if (await savePerson(p.id, aliasIn.value, mine, e.currentTarget)) { fields = null; renderPerson(); renderPeople(); } };
     const del = async e => {
       const btn = e.currentTarget;
       if (!await confirmDialog(`Forget ${p.name}?`, 'The name and the faces you named go; the faces themselves stay, unnamed.', 'Forget', true)) return;
@@ -383,8 +450,8 @@
         h('div', { class: 'spacer' }, h('button', { class: 'btn small', on: { click: () => loadPerson(null) } }, 'Close'))),
       h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } },
         h('label', null, 'Name ', nameIn), h('button', { class: 'btn small', disabled: ro, on: { click: rename } }, 'Rename'),
-        h('label', null, 'Also called ', aliasIn),
-        h('button', { class: 'btn small', disabled: ro, on: { click: saveAliases } }, 'Save'),
+        h('label', null, 'Also called ', aliasIn), h('span', null, 'Groups ', groupBoxes(mine, ro)),
+        h('button', { class: 'btn small', disabled: ro, title: 'save the other names and the groups', on: { click: saveDetails } }, 'Save'),
         h('button', { class: 'btn small danger', disabled: ro, on: { click: del } }, 'Forget')),
       h('p', { class: 'small muted', style: { margin: '6px 0 0' } }, 'A search can use any of these names; give yourself “me” to search “me and Samidha”. Giving the name of another person merges the two.'),
       section('Is this ' + p.name + '?', p.suggested_total ? `${num(p.suggested_total)} face(s) look somewhat like ${p.name}, the closest first.` : '', p.suggested,

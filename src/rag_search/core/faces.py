@@ -530,6 +530,23 @@ class Store:
             self.con.execute("DELETE FROM members WHERE grp = ?", (group,))
             self.con.executemany("INSERT OR IGNORE INTO members (grp, person) VALUES (?, ?)", [(group, int(p)) for p in people])
 
+    def set_person(self, person: int, *, aliases: Iterable[str] | None = None, groups: Iterable[int] | None = None) -> dict[str, Any]:
+        """The other names of *person* and the groups they are in, each left as it is when None; nothing is changed when
+        any of it cannot be."""
+        if not self.con.execute("SELECT 1 FROM people WHERE id = ?", (person,)).fetchone():
+            raise StoreError("no such person")
+        ids = None if groups is None else sorted({int(g) for g in groups})
+        if ids is not None and set(ids) - {g["id"] for g in self.groups()}:
+            raise StoreError("no such group")
+        if aliases is not None:
+            self.set_aliases(person, aliases)
+        if ids is not None:
+            with self.con:
+                self.con.execute("DELETE FROM members WHERE person = ?", (person,))
+                self.con.executemany("INSERT INTO members (grp, person) VALUES (?, ?)", [(g, person) for g in ids])
+        return {"aliases": next(p["aliases"] for p in self.people() if p["id"] == person),
+                "groups": [g["id"] for g in self.groups() if person in g["members"]]}
+
     def delete_group(self, group: int) -> None:
         with self.con:
             self.con.execute("DELETE FROM members WHERE grp = ?", (group,))

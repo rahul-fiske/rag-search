@@ -1158,6 +1158,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"ok": True, **r})
                 if action == "aliases":
                     return self._json({"ok": True, "aliases": st.set_aliases(one("person"), text("aliases").split(","))})
+                if action == "edit":                       # the other names and the groups of one person, together
+                    return self._json({"ok": True, **st.set_person(
+                        one("person"), aliases=text("aliases").split(",") if "aliases" in body else None,
+                        groups=ints("groups") if "groups" in body else None)})
                 if action == "delete":
                     st.delete_person(one("person"))
                     return self._json({"ok": True})

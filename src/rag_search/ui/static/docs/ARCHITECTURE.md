@@ -1215,9 +1215,11 @@ who      every other face -> the nearest labelled person, when clearly theirs   
   tens of thousands of faces), not after every click. *Discard* drops the queue; leaving the page with changes unsaved asks first.
   Naming a group of faces under *Who is this?* and renaming people still save at once.
 * **The tab never waits in silence** (`people.js`): its cards are asked for together and say *Loading* until they are there, a
-  button that saves says *Saving* and cannot be pressed twice, and a corner of the tab says what is going on. A group that is
-  named leaves the list at once and the matches are brought up to date behind it, keeping whatever is being typed; it comes
-  back if the save fails. Only the newest answer of each kind is drawn.
+  button that saves says *Saving* and cannot be pressed twice, and a corner of the tab says what is going on. Under *Who is this?* a
+  name is for the faces selected in a group, or for all on show when none is; the named faces leave the list at once, the rest
+  of the group stays in its place, and the matches are brought up to date behind it, keeping whatever is being typed. The faces
+  come back if the save fails. A person's other names and groups are edited in the People list or on the person's card and saved
+  together (`/api/people/edit`, `Store.set_person`). Only the newest answer of each kind is drawn.
 * **A photograph whose section was split** (fixed in 4.0.0.dev36): an earlier version wrote the description lines after a blank
   line inside the "Photo details" list. The section ended at the blank line, so the photograph looked like a *photographed
   page* and was never looked at for faces (about 4,700 of 20,000 in one collection). `photo._BLOCK_RE` now takes a blank line
