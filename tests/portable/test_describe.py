@@ -418,6 +418,9 @@ class DescribeIsAStepOfTheRunTests(InlineDescribeTests):
         n = len(made)
         self.assertEqual((run(8.0), len(made)), (0, n))                                # still short: left as it is
         self.assertEqual(describe.status(self.paths)["described_by_another_model"], 1)
+        from rag_search.core import coverage
+        step = coverage.report(self.paths)["collections"]["c"]["steps"]["described"]
+        self.assertEqual((step["done"], step["stale"]), (1, 1))
         self.assertEqual((run(20.0), made[-1]), (1, big))                              # room again: done by the chosen model
         text = next(self.paths.markup.rglob("p.md")).read_text(encoding="utf-8")
         self.assertIn(f"- Described by: {describe.current_id(big)}", text)

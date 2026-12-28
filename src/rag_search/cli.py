@@ -1219,8 +1219,9 @@ def _cmd_coverage(a: argparse.Namespace) -> int:
             if s["expected"] > s["done"]:
                 line += f" {s['expected'] - s['done']} missing (e.g. {', '.join(s['examples'][:2])})"
             if s["stale"]:
-                line += f"  {s['stale']} from an older " + {"faces": "finder (one size)", "pictures": "picture model",
-                                                           "places": "map"}.get(k, "producer")
+                line += f"  {s['stale']} " + {"described": "by another model than the chosen one", "faces": "from an older finder (one size)",
+                                              "pictures": "from an older picture model", "places": "from an older map"}.get(
+                                                  k, "from an older producer")
             if s.get("gave_up"):
                 line += f"  {s['gave_up']} the model could not describe"
             print(line)

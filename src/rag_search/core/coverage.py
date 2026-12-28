@@ -31,18 +31,20 @@ def _blank() -> dict[str, Any]:
             "steps": {k: {"done": 0, "expected": 0, "stale": 0, "examples": []} for k in STEPS}}
 
 
-def _described(paths: Paths) -> tuple[set[str], set[str], str]:
-    """(photographs described by the current model and prompt, ones the model could not describe, the id that says which)."""
+def _described(paths: Paths) -> tuple[set[str], set[str], str, set[str]]:
+    """(photographs described by the current model and prompt, ones the model could not describe, the id that says which,
+    ones that only another model described: the smaller one, while memory was short)."""
     made_by = describe.current_id(models.describe_selection()[0])
     con = describe._cache(paths)
     if con is None:
-        return set(), set(), made_by
+        return set(), set(), made_by, set()
     try:
         ok = {r[0] for r in con.execute("SELECT sha FROM d WHERE id = ?", (made_by,))}
         bad = {r[0] for r in con.execute("SELECT sha FROM failed WHERE id = ?", (made_by,))}
+        other = {r[0] for r in con.execute("SELECT sha FROM d WHERE id != ?", (made_by,))} - ok
     finally:
         con.close()
-    return ok, bad, made_by
+    return ok, bad, made_by, other
 
 
 def _faces(paths: Paths) -> tuple[dict[str, str], str]:
@@ -57,12 +59,12 @@ def report(paths: Paths, collection: str = "") -> dict[str, Any]:
     """``{"collections": {name: {...}}, "total": {...}, "notes": {step: why it expects nothing}}``; each has ``files``,
     ``photographs``, ``videos``, ``timelines``, ``documents`` (of pages) and per step ``done`` / ``expected`` / ``stale`` /
     ``examples`` (a few files that lack it); ``described`` also has ``gave_up`` (the model could not describe it)."""
-    ok_desc, bad_desc, made_by = _described(paths)
+    ok_desc, bad_desc, made_by, other_desc = _described(paths)
     looked, no_faces = _faces(paths)
     pic_model = pictures.selected()
     state = maps.map_state(paths)
     notes: dict[str, str] = {}
-    if not models.describe_auto() and not ok_desc:
+    if not models.describe_auto() and not (ok_desc or other_desc):
         notes["described"] = "automatic descriptions are off (Models tab)"
     if no_faces:
         notes["faces"] = no_faces
@@ -127,7 +129,7 @@ def report(paths: Paths, collection: str = "") -> dict[str, Any]:
                     s["stale"] += stale
                 elif len(s["examples"]) < EXAMPLES:
                     s["examples"].append(shown)
-            step("described", sha in ok_desc, expected="described" not in notes)
+            step("described", sha in ok_desc or sha in other_desc, expected="described" not in notes, stale=sha in other_desc)
             if sha in bad_desc and sha not in ok_desc:              # the model could not: tried, and not tried again
                 c["steps"]["described"]["gave_up"] = c["steps"]["described"].get("gave_up", 0) + 1
             step("faces", sha in looked, expected="faces" not in notes, stale=looked.get(sha) == faces.DETECTOR)
