@@ -344,10 +344,10 @@ Search (one query):
 | Stage | Name | Runs on | Once per | What it does | Settings it owns (`section.key`) |
 |---|---|---|---|---|---|
 | S1 | Access | CPU | query | which collections this client may search; an unknown name is refused like a typo | – |
-| S2 | Keyword | CPU | query | BM25 over the chunk text: exact terms, identifiers, versions; the pool size below applies to both retrievers | `search.retrieval_pool` |
+| S2 | Keyword | CPU | query | BM25 over the chunk text: exact terms, identifiers, versions, words of Indian scripts kept whole; a photograph or video is also found by its album (its folders) and the month in words, added when the index is loaded (`dates.about`), which the reranker reads too; the pool size below applies to both retrievers | `search.retrieval_pool` |
 | S3 | Vectors | GPU | query | cosine similarity of the query vector with every passage vector; the models are loaded when the search daemon starts | `search.prewarm` |
 | S3b | Picture vectors (optional) | GPU | query | the query through the picture model's text side ("a photo of ...") against every photograph's picture vector; no floor (the reranker keeps photographs out of document queries) | – |
-| S4 | Fuse | CPU | query | reciprocal rank fusion of the three lists (keyword, text vectors, picture vectors) into one pool | `search.rrf_k`, `search.stages` |
+| S4 | Fuse | CPU | query | reciprocal rank fusion of the three lists (keyword, text vectors, picture vectors) into one pool; each list is one ranking over all the collections searched, so a collection with nothing to say gets no first places | `search.rrf_k`, `search.stages` |
 | S5 | Rerank (optional) | GPU | query | a cross-encoder reads query and passage together and re-orders the best candidates; the multimodal one (Qwen3-VL-Reranker) also looks at the picture of each photograph | `models.reranker`, `search.rerank_pool`, `models.rerank_batch`, `models.rerank_max_len` |
 | S6 | Top k | CPU | query | the best passages with page, heading, snippet and score | `search.top_k` |
 
@@ -946,7 +946,8 @@ Before any reader is changed, how well a page is read is *measured* on pages wit
   KEYWORD BRANCH (skipped if "bm25" not          DENSE BRANCH (skipped if "dense" not           │
   in `stages`)                                   in `stages` -- the embed call itself           │
   tokenize(query)                                is skipped, not just the dot product)          │
-  BM25 score of every chunk                      bge-m3 encode(query)  ─▶ q (unit vector)        │
+  BM25 score of every chunk (word weights         bge-m3 encode(query)  ─▶ q (unit vector)        │
+  over all the collections in scope)                                                             │
   keep the best pool_n chunks with score > 0     cosine = embeddings @ q                         │
                                                   keep the best pool_n chunks                     │
         │  ranked list A                            │  ranked list B                           │
@@ -956,8 +957,8 @@ Before any reader is changed, how well a page is read is *measured* on pages wit
               │no                    score(chunk) = 1/(k + rank in A) + 1/(k + rank in B)        │
               ▼                      (k = 60 by default, or `rrf_k`; rank starts at 1; a chunk   │
       rank by that one stage's       missing from a list adds nothing for that list; chunks are  │
-      raw score instead -- RRF       keyed by (collection, id), so all collections share one     │
-      over one list is just its      pool)                                                       │
+      raw score instead -- RRF       keyed by (collection, id); each list ranks ALL the          │
+      over one list is just its      collections in scope together, best score first)                                                      │
       rank order, discarding                        ▼                                            │
       the score magnitude            keep the top max(2 x top_k, 15) chunks, at most 60 by       │
                                       default, or `rerank_pool` (clamped to <= 100)               │
@@ -1195,6 +1196,13 @@ who      every other face -> the nearest labelled person, when clearly theirs   
   masks the other passages before BM25 and the vectors rank); a query of names only lists them. Results say who is in each
   photograph (`people`), the reply says what was understood (`people: {people, groups, photos, searched_for}`), and
   `rag_read_document` adds `people` to a photograph.
+* **Dates in a query** (`core/dates.py`, in the engine): "photos from March 2024", "beach videos between 2019 and 2021", "last year".
+  With a word for photographs or videos, or with people, the search keeps to what was taken then (the same mask as people); a query
+  of a date only lists it in the order it was taken. Without such a word ("minutes of March 2024") nothing is left out: a photograph
+  of that month gets one more vote in the fusion, and a year alone changes nothing. A date nothing was taken on is reported and
+  ignored. The reply says what was done (`dates: {text, matching, filtered, searched_for}`, `note`); `dates=false` / `--no-dates`
+  turns it off. When a photograph was taken: its Taken line, else a full date in its file name, else the month or year its folder is
+  named after (a photograph known only by its year is not found for one month).
 
 * **Two sizes, and what is kept** (`faces.Finder.faces`): a photograph is looked at at 1600 and at 2400 px (a profile face, or one in
   the dark, is often found at one size and missed at the other) and the boxes of one face are merged (`MERGE_IOU`, the surest

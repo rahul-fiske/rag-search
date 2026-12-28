@@ -26,8 +26,8 @@ from typing import Any
 
 import numpy as np
 
-from ..paths import (ALL_DIR, DEFAULT_TOP_K, EMB_FILE, NODES_FILE, PICTURES_FILE, PICTURES_ROWS, Paths, env_flag,
-                     model_name, read_json, rerank_model_name)
+from ..paths import (ALL_DIR, DEFAULT_TOP_K, EMB_FILE, IMAGE_EXTENSIONS, NODES_FILE, PICTURES_FILE, PICTURES_ROWS,
+                     VIDEO_EXTENSIONS, Paths, env_flag, model_name, read_json, rerank_model_name)
 from ..publish import read_catalog
 from ..spec import (MAX_TOP_K, RRF_K, SNIPPET_CHARS, clamp_rerank_pool, clamp_retrieval_pool,
                     clamp_rrf_k, parse_stages, rerank_pool, retrieval_pool)
@@ -114,6 +114,12 @@ class IndexData:
             if words := dates.about(m, span):
                 about[i] = words
         self._taken, self._about = taken, about                 # type: ignore[attr-defined]
+
+    def taken_in(self, spans: "list[dates.Span]", kinds: "frozenset[str]" = frozenset()) -> set[str]:
+        """The photographs and videos (source paths) taken within one of *spans*, of the *kinds* (extensions) asked for.  One
+        that is only known to be from 2019 is not from March 2019."""
+        return {src for src, (a, b) in self.taken.items() if any(lo <= a and b <= hi for lo, hi in spans)
+                and (not kinds or os.path.splitext(src)[1].lower() in kinds)}
 
     def rerank_text(self, i: int, photo: bool) -> str:
         """What the reranker reads of the passage *i* (of the whole photograph, when it is one)."""
@@ -413,12 +419,16 @@ class SearchEngine:
                stages: "tuple[str, ...] | list[str] | str | None" = None,
                retrieval_pool_n: int | None = None, rerank_pool_n: int | None = None,
                rrf_k: int | None = None, only: "set[str] | None" = None,
-               people_of: "Any" = None) -> dict[str, Any]:
+               people_of: "Any" = None, by_date: bool = True) -> dict[str, Any]:
         """Search the given collections (already policy-checked by the caller).
 
         ``only`` (source paths) keeps the search to those documents -- the photographs of the people a query names
         (``core/people.py``); an empty query then lists them.  ``people_of`` (a source path -> names) adds who is in each
         photograph found.
+
+        A date in the query ("photos from March 2024", ``core/dates.py``) keeps the search to the photographs and videos taken
+        then when the query asks for photographs or videos, or names people; the reply says so (``dates``, ``note``), and
+        ``by_date=False`` turns it off.
 
         ``stages`` (default: bm25+dense+rerank, i.e. today's behaviour) lets a caller isolate
         one retriever, or turn reranking off, to troubleshoot the pipeline; at least one of
@@ -458,8 +468,25 @@ class SearchEngine:
                     if gen.number is None else "no matching collections")
             timing["total_ms"] = int((time.perf_counter() - t0) * 1000)
             return {"results": [], "note": note, "timing": timing}
+        # dates in the query: a hard filter when it asks for photographs or videos, a push for the matching ones otherwise
+        asked = dates.understand(query) if by_date and query else None
+        when: dict[str, set[str]] = {}           # collection -> the photographs and videos taken then
+        said: dict[str, Any] = {}
+        if asked is not None and (asked.media or only is not None or asked.fine):
+            when = {c: gen.get(c).taken_in(asked.spans, asked.kinds) for c in wanted}
+            matching = {src for srcs in when.values() for src in srcs if only is None or src in only}
+            filtered = bool(matching) and (asked.media or only is not None)
+            if filtered:
+                query, only = asked.rest, matching
+            what = ("photographs" if asked.kinds == IMAGE_EXTENSIONS else "videos" if asked.kinds == VIDEO_EXTENSIONS
+                    else "photographs and videos")
+            if filtered or asked.media or only is not None:
+                said = {"dates": {"text": asked.spans_text(), "matching": len(matching), "filtered": filtered,
+                                  "searched_for": query},
+                        "note": (f"only {what} with the date {asked.spans_text()} ({len(matching)})" if filtered else
+                                 f"no {what} with the date {asked.spans_text()}; searched without that condition")}
         if only is not None and not query:
-            return self._listing(gen, wanted, only, top_k, people_of, timing, t0)
+            return {**self._listing(gen, wanted, only, top_k, people_of, timing, t0, by_time=bool(said)), **said}
         if embedder is None:
             self.load_models()
             with self._swap:
@@ -552,6 +579,10 @@ class SearchEngine:
         timing["candidates"] = len(cand)
         _stage_stats(timing, cand.values())
 
+        if asked is not None and asked.fine and not said and fused:     # "minutes of March 2024": what was taken then gets one more vote
+            for slot in cand.values():
+                if slot["node"]["metadata"].get("src_path", "") in when.get(slot["coll"], ()):
+                    slot["rrf"] += 1.0 / (k + 1)
         sort_key = ((lambda s: s["rrf"]) if fused else
                    (lambda s: s["bm25_score"]) if use_bm25 else
                    (lambda s: s["dense_score"]) if use_dense else (lambda s: s["picture_score"]))
@@ -617,11 +648,12 @@ class SearchEngine:
                 **_people(people_of, m),
             })
         timing["total_ms"] = int((time.perf_counter() - t0) * 1000)
-        return {"results": results, "timing": timing}
+        return {"results": results, "timing": timing, **said}
 
     def _listing(self, gen: Generation, wanted: list[str], only: set[str], top_k: int, people_of: Any,
-                 timing: dict[str, Any], t0: float) -> dict[str, Any]:
-        """The documents of *only*, one result each (its first passage), by name: a query that only names people."""
+                 timing: dict[str, Any], t0: float, by_time: bool = False) -> dict[str, Any]:
+        """The documents of *only*, one result each (its first passage): a query that only names people (by name) or dates
+        (*by_time*: in the order they were taken)."""
         seen: set[str] = set()
         rows = []
         for coll in wanted:
@@ -632,6 +664,9 @@ class SearchEngine:
                     seen.add(src)
                     rows.append((coll, node))
         rows.sort(key=lambda r: (r[1]["metadata"].get("doc_path") or r[1]["metadata"].get("file_name", "")))
+        if by_time:
+            rows.sort(key=lambda r: (gen.get(r[0]).taken.get(r[1]["metadata"].get("src_path", ""), (0, 0))[0],
+                                     dates.clock_of(r[1]["text"])))
         results = []
         for rank, (coll, node) in enumerate(rows[:top_k], 1):
             m, text = node["metadata"], node["text"]

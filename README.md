@@ -106,7 +106,7 @@ Uninstall: `rag-search unregister && rag-search service uninstall && uv tool uni
 
 ```
 rag-search search "query" [-c collection] [-k 5] [--json]     meaning-based search, cites file + page
-  [--stages bm25,dense,rerank] [--retrieval-pool N] [--rerank-pool N] [--rrf-k N] [--explain]
+  [--stages bm25,dense,rerank] [--retrieval-pool N] [--rerank-pool N] [--rrf-k N] [--no-dates] [--explain]
 rag-search grep "regex" [-c collection]                        exact text / IDs / numbers
 rag-search read COLLECTION DOC [--offset N] [--max-chars N] [--pages 2-4] [--all]   print one whole document as indexed
 rag-search docs COLLECTION [--prefix rollups/] [--glob '*2026-10*'] [--limit N]       list a collection's documents by name
@@ -290,7 +290,7 @@ sandbox — nothing in production is ever touched.
 |---|---|
 | `rag_list_collections(documents=false)` | What is indexed, per collection: name, description, document count, sizes. Pass `documents=true` for the full per-document listing |
 | `rag_describe_collection(collection="", description=None, clear=false)` | Manage collection descriptions: no arguments lists every collection you may see with its description and the ones still `undescribed`; a collection alone reads its description; with `description` sets it; `clear=true` (or `description=""`) removes it |
-| `rag_search(query, collection="", top_k=5)` | Hybrid search + rerank; returns file, `doc` (the name to read it with), page, heading, text (and `"confidence": "low"` for a hit on a page the converter could not fully verify) |
+| `rag_search(query, collection="", top_k=5, dates=true)` | Hybrid search + rerank; "photos from March 2024" keeps to what was taken then and says so (`dates=false` turns that off); returns file, `doc` (the name to read it with), page, heading, text (and `"confidence": "low"` for a hit on a page the converter could not fully verify) |
 | `rag_grep(pattern, collection="", context_lines=2, max_matches=20)` | Regex over the converted Markdown, with page numbers |
 | `rag_read_document(collection, doc, offset=0, max_chars=20000, pages="")` | Read one whole document as indexed (a Markdown source verbatim, others as converted Markdown), in slices: `next_offset` says where to continue. Use after search or grep found it, to quote a table's exact figures. Needs no models |
 | `rag_get_photo(collection, doc, max_px=1400, quality=85)` | Show an indexed photo as a JPEG (the server decodes iPhone HEIC and fixes rotation), after search or grep found it; returns a short JSON description (`taken`, `people`, size) and the image. CLI: `rag-search photo COLLECTION DOC -o out.jpg`. |

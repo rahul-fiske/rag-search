@@ -330,6 +330,7 @@ class SearchDaemon(DaemonBase):
         queue_ms = int((time.perf_counter() - t_req) * 1000)       # warm-up wait
         query = str(req.get("query", ""))
         named, people_of = None, None
+        by_date = req.get("dates", True) is not False
         try:                                    # names of people in the query keep it to their photographs
             from . import people
 
@@ -340,11 +341,11 @@ class SearchDaemon(DaemonBase):
             log.warning("people lookup failed: %s", exc)
         if named is not None:
             result = self.engine.search(named["rest"], top_k, scope, stages=stages, only=named["photos"],
-                                        people_of=people_of, **pool_kw)
+                                        people_of=people_of, by_date=by_date, **pool_kw)
             result["people"] = {"people": named["people"], "groups": named["groups"], "photos": len(named["photos"]),
                                 "searched_for": named["rest"]}
         else:
-            result = self.engine.search(query, top_k, scope, stages=stages, people_of=people_of, **pool_kw)
+            result = self.engine.search(query, top_k, scope, stages=stages, people_of=people_of, by_date=by_date, **pool_kw)
         result.setdefault("timing", {}).update(
             queue_ms=queue_ms, server_ms=int((time.perf_counter() - t_req) * 1000))
         return {"ok": True, "result": result}

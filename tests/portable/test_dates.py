@@ -8,6 +8,7 @@ import numpy as np
 from rag_search.core import dates
 from rag_search.core.bm25 import BM25, tokenize
 from rag_search.core.search import IndexData
+from tests.helpers import TempHome
 
 TODAY = date(2026, 12, 28)
 
@@ -89,6 +90,58 @@ class KeywordTests(unittest.TestCase):
         self.assertEqual(d.taken, {"/s/Trips/Hampi_ruins/a.jpg": (20240314, 20240314)})
         self.assertIn("Hampi ruins", d.rerank_text(0, False))
         self.assertEqual(d.rerank_text(2, False), "- Taken: 2024-03-14")
+
+
+class DateSearchTests(TempHome):
+    def setUp(self):
+        super().setUp()
+        self.write_doc("docs/minutes.md", "# Minutes\n\n<!-- page 1 -->\n\nMinutes of the March 2024 meeting about the beach.")
+        self.index()
+        self.publish()
+        self.eng = self.engine()
+        d = self.eng.gen.get("docs")
+        emb = list(d.emb)
+        nodes = list(d.nodes)
+        for name, folder, text in (("late.jpg", "Goa", "- Taken: 2024-03-20 18:00:00 (Wednesday)\n- Looks like: a beach"),
+                                   ("early.jpg", "Goa", "- Taken: 2024-03-02 08:00:00 (Saturday)\n- Looks like: a market"),
+                                   ("clip.mp4", "Goa", "- Taken: 2024-03-05 08:00:00 (Tuesday)\n- Looks like: a beach"),
+                                   ("old.jpg", "Goa 2019", "- Looks like: a beach")):
+            nodes.append({"id": name, "text": text, "metadata": {**media(name, folder), "file_name": name}})
+            emb.append(d.emb[0])
+        data = IndexData(nodes, np.stack(emb), BM25([]))
+        data.bm25 = BM25([tokenize(n["text"]) for n in nodes])
+        self.eng.gen.indexes["docs"] = data
+
+    def files(self, q, **kw):
+        self.res = self.eng.search(q, top_k=5, **kw)
+        return [r["file"] for r in self.res["results"]]
+
+    def test_photographs_of_a_month_only_in_the_order_they_were_taken(self):
+        self.assertEqual(self.files("photos from March 2024"), ["early.jpg", "late.jpg"])
+        self.assertEqual(self.res["dates"], {"text": "March 2024", "matching": 2, "filtered": True, "searched_for": ""})
+        self.assertEqual(self.files("videos from March 2024"), ["clip.mp4"])
+
+    def test_the_rest_of_the_query_is_searched_among_them(self):
+        self.assertEqual(self.files("beach photos from March 2024")[0], "late.jpg")
+        self.assertNotIn("minutes", self.files("beach photos from March 2024"))
+        self.assertEqual(self.files("photos from 2019"), ["old.jpg"])            # by its folder
+
+    def test_a_query_for_documents_leaves_nothing_out(self):
+        self.assertEqual(self.files("minutes of the March 2024 meeting")[0], "minutes")
+        self.assertNotIn("dates", self.res)
+        self.files("report 2024")
+        self.assertNotIn("dates", self.res)
+
+    def test_a_date_with_no_photographs_is_said_and_ignored(self):
+        self.assertTrue(self.files("beach photos from May 2011"))
+        self.assertFalse(self.res["dates"]["filtered"])
+        self.assertIn("searched without", self.res["note"])
+
+    def test_it_can_be_turned_off_and_goes_with_people(self):
+        self.assertIn("minutes", self.files("photos from March 2024", by_date=False))
+        self.assertNotIn("dates", self.res)
+        srcs = {"/s/Goa/late.jpg", "/s/Goa 2019/old.jpg"}
+        self.assertEqual(self.files("March 2024", only=srcs), ["late.jpg"])
 
 
 if __name__ == "__main__":

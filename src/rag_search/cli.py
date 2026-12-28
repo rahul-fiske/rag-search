@@ -307,13 +307,15 @@ def _fmt_job(job: dict[str, Any] | None) -> str:
 def _cmd_search(a: argparse.Namespace) -> int:
     r = api.search(get_paths(), a.query, top_k=a.top_k, collections=a.collection,
                    client=a.client, wait_s=a.wait, stages=a.stages,
-                   retrieval_pool=a.retrieval_pool, rerank_pool=a.rerank_pool, rrf_k=a.rrf_k)
+                   retrieval_pool=a.retrieval_pool, rerank_pool=a.rerank_pool, rrf_k=a.rrf_k, dates=a.dates)
     if not r.get("ok"):
         return _fail(r)
     res = r["result"]
     if a.json:
         _json(res)
         return EXIT_OK
+    if res.get("note") and res.get("results"):
+        print(f"({res['note']})")
     for hit in res.get("results", []):
         head = f" — {hit['heading']}" if hit.get("heading") else ""
         low = "  (low-confidence page: check the source)" if hit.get("confidence") == "low" else ""
@@ -2703,6 +2705,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="override candidates handed to the reranker (default: a formula on -k)")
     p.add_argument("--rrf-k", type=int, default=None, dest="rrf_k",
                    help="override the reciprocal-rank-fusion constant (default: 60)")
+    p.add_argument("--no-dates", dest="dates", action="store_false",
+                   help="read a date in the query as plain words instead of keeping to the photographs and videos taken then")
     p.add_argument("--explain", action="store_true",
                    help="show each hit's BM25/dense/RRF/rerank scores and pipeline diagnostics")
 

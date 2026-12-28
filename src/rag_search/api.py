@@ -32,7 +32,8 @@ def search(paths: Paths, query: str, *, top_k: int | None = None,
            collections: list[str] | str | None = None,
            client: str | None = None, wait_s: float = 45.0, origin: str = "",
            stages: list[str] | str | None = None, retrieval_pool: int | None = None,
-           rerank_pool: int | None = None, rrf_k: int | None = None) -> dict[str, Any]:
+           rerank_pool: int | None = None, rrf_k: int | None = None,
+           dates: bool = True) -> dict[str, Any]:
     """Hybrid search via the search daemon (started on demand).
 
     ``result["timing"]`` says where the time went (see core/search.py); ``round_trip_ms`` is
@@ -42,7 +43,8 @@ def search(paths: Paths, query: str, *, top_k: int | None = None,
     falls back to the production default configured in ``config.json`` (``rag-search config
     set``, or the dashboard's Settings tab), and from there to the built-in default -- so an
     administrator can change what "the default search" means for every client, including the
-    MCP tool, without every caller having to ask for it.
+    MCP tool, without every caller having to ask for it.  ``dates=False`` reads a date in the query as plain words instead of
+    keeping the search to the photographs and videos taken then (core/dates.py).
     """
     t0 = time.perf_counter()
     fields: dict[str, Any] = {}
@@ -56,6 +58,8 @@ def search(paths: Paths, query: str, *, top_k: int | None = None,
         fields["rerank_pool"] = rerank_pool
     if rrf_k is not None:
         fields["rrf_k"] = rrf_k
+    if not dates:
+        fields["dates"] = False
     try:
         wanted = parse_collections(collections)
     except ValueError as exc:

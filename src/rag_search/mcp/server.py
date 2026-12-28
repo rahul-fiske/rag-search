@@ -115,7 +115,8 @@ def make_tools(client: str) -> dict[str, Callable[..., Awaitable[Any]]]:
             r = await asyncio.to_thread(api.collection_descriptions, paths, collection, client=client)
         return _json(r["result"]) if r.get("ok") else _error(r)
 
-    async def rag_search(query: str, collection: str = "", top_k: int | None = None) -> str:
+    async def rag_search(query: str, collection: str = "", top_k: int | None = None,
+                         dates: bool = True) -> str:
         """Semantic + keyword search over indexed documents, reranked by a cross-encoder.
 
         Args:
@@ -124,6 +125,7 @@ def make_tools(client: str) -> dict[str, Callable[..., Awaitable[Any]]]:
                 Empty searches every collection this host is authorised for.
             top_k: Number of passages to return (1-25). Leave unset to use the production
                 default (`rag-search config set` / the dashboard's Settings tab; 5 otherwise).
+            dates: false reads a date in the query as plain words (see below).
 
         Returns JSON {results: [{rank, score, collection, file, source, doc, page, heading,
         text}], timing: {total_ms, embed_query_ms, keyword_ms, dense_ms, rerank_ms, queue_ms,
@@ -134,10 +136,13 @@ def make_tools(client: str) -> dict[str, Callable[..., Awaitable[Any]]]:
         faces the user has named carries `people: [names]`. When the query names people, their aliases ("me") or groups
         ("family") the user set up on the People tab, the search keeps to the photographs that have them and the reply
         says so in `people: {people, groups, photos, searched_for}`; a query of names only lists those photographs.
+        A date with a word for photographs or videos ("photos from March 2024", "beach videos between 2019 and 2021"), or with
+        people, keeps the search to what was taken then; the reply says so in `note` and `dates: {text, matching, filtered,
+        searched_for}`, and a query of a date only lists them in the order they were taken.
         If the engine is still starting the reply has status "warming_up": wait ~30 s and call again.
         """
         r = await asyncio.to_thread(api.search, get_paths(), query, top_k=top_k,
-                                    collections=collection, client=client, wait_s=40)
+                                    collections=collection, client=client, wait_s=40, dates=dates)
         return _json(r["result"]) if r.get("ok") else _error(r)
 
     async def rag_grep(pattern: str, collection: str = "", context_lines: int = 2,

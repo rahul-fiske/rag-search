@@ -190,6 +190,12 @@ def taken_of(text: str, meta: dict[str, Any], today: date | None = None) -> Span
     return None
 
 
+def clock_of(text: str) -> str:
+    """The Taken line's date and time, for sorting."""
+    m = re.search(r"^- Taken: (\S+ \S+)", text, re.M)
+    return m[1] if m else ""
+
+
 def about(meta: dict[str, Any], span: Span | None) -> str:
     """What the passages of a photograph or video do not say in words: its album and the month it was taken in."""
     out = []

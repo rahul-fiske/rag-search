@@ -1196,6 +1196,13 @@ who      every other face -> the nearest labelled person, when clearly theirs   
   masks the other passages before BM25 and the vectors rank); a query of names only lists them. Results say who is in each
   photograph (`people`), the reply says what was understood (`people: {people, groups, photos, searched_for}`), and
   `rag_read_document` adds `people` to a photograph.
+* **Dates in a query** (`core/dates.py`, in the engine): "photos from March 2024", "beach videos between 2019 and 2021", "last year".
+  With a word for photographs or videos, or with people, the search keeps to what was taken then (the same mask as people); a query
+  of a date only lists it in the order it was taken. Without such a word ("minutes of March 2024") nothing is left out: a photograph
+  of that month gets one more vote in the fusion, and a year alone changes nothing. A date nothing was taken on is reported and
+  ignored. The reply says what was done (`dates: {text, matching, filtered, searched_for}`, `note`); `dates=false` / `--no-dates`
+  turns it off. When a photograph was taken: its Taken line, else a full date in its file name, else the month or year its folder is
+  named after (a photograph known only by its year is not found for one month).
 
 * **Two sizes, and what is kept** (`faces.Finder.faces`): a photograph is looked at at 1600 and at 2400 px (a profile face, or one in
   the dark, is often found at one size and missed at the other) and the boxes of one face are merged (`MERGE_IOU`, the surest
