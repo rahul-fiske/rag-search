@@ -41,6 +41,29 @@ class PipelineTests(TempHome):
         only = eng.search("bread", collections=["kitchen"])["results"]
         self.assertTrue(only and all(r["collection"] == "kitchen" for r in only))
 
+    def test_all_collections_share_one_ranking(self):
+        """A collection with nothing to say about the query gets no first place of its own."""
+        for i in range(6):
+            self.write_doc(f"other{i}/x.md", f"# Notes {i}\n\n<!-- page 1 -->\n\nThe access gate of garden {i} is green.")
+        for i in range(4):
+            self.write_doc(f"security/s{i}.md", f"# Part {i}\n\n<!-- page 1 -->\n\nRole based access control, part {i}.")
+        self.index()
+        self.publish()
+        res = self.engine().search("role based access control", top_k=4, stages="bm25,dense")["results"]
+        self.assertEqual({r["collection"] for r in res}, {"security"})
+        self.assertEqual(sorted(r["bm25_rank"] for r in res), [1, 2, 3, 4])
+
+    def test_a_word_weighs_the_same_in_every_collection(self):
+        self.write_doc("small/a.md", "# A\n\n<!-- page 1 -->\n\nzebra crossing")
+        self.write_doc("small/b.md", "# B\n\n<!-- page 1 -->\n\nquiet street")
+        for i in range(12):
+            self.write_doc(f"big/z{i}.md", f"# Z{i}\n\n<!-- page 1 -->\n\nzebra crossing")
+        self.index()
+        self.publish()
+        res = self.engine().search("zebra", top_k=13, stages="bm25")["results"]
+        got = {c: max(r["bm25_score"] for r in res if r["collection"] == c) for c in ("small", "big")}
+        self.assertAlmostEqual(got["small"], got["big"], delta=0.1 * got["big"])
+
     def test_search_reads_only_the_published_generation(self):
         self.write_doc("c/a.md", "# T\n\n<!-- page 1 -->\n\nalpha")
         self.index()

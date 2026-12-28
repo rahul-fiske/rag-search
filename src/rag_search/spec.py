@@ -31,7 +31,8 @@ RERANK_MAX_LEN = 1024 # longest query+passage pair (tokens) the reranker scores
 EMBED_BATCH = 32      # default embedding batch (RAG_SEARCH_EMBED_BATCH)
 EMBED_MAX_SEQ = 1024  # default max tokens per chunk fed to the embedder (RAG_SEARCH_MAX_SEQ)
 CHUNKER_VERSION = "v2"    # bump when chunk boundaries change: every document is then re-chunked
-TOKENIZER_VERSION = "v1"  # bump when BM25 tokenisation changes
+TOKENIZER_VERSION = "v1"  # part of every document's freshness key: a bump re-embeds everything.  The BM25 words
+                          # themselves are made in memory when an index is loaded, so a change there needs no bump
 
 # Debugging/tuning overrides (search.py): a caller may ask for a different pool size or RRF
 # constant than the formulas below compute, but never past these ceilings -- they exist so a
@@ -45,7 +46,7 @@ RRF_K_MIN, RRF_K_MAX = 1, 500
 
 
 def retrieval_pool(top_k: int) -> int:
-    """Candidates each retriever (BM25, vectors) contributes per collection."""
+    """Candidates each retriever (BM25, vectors) contributes, over all the collections searched."""
     return max(top_k * 4, 20)
 
 
@@ -137,7 +138,7 @@ class Tunable:
 TUNABLES: tuple[Tunable, ...] = (
     # -- search: consulted fresh on every search (core/search.py / search_daemon.py) -----------
     Tunable("search", "retrieval_pool", "int", 0, "Retrieval pool (BM25 / dense)",
-            "How many candidates BM25 and the vector search each contribute per collection before "
+            "How many candidates BM25 and the vector search each contribute, over all the collections searched, before "
             "they are fused. 0 = the built-in formula (top_k × 4, floor 20).",
             "Larger finds more borderline matches but costs more CPU/RAM per search and widens "
             f"what reaches reranking (hard ceiling {RETRIEVAL_POOL_MAX}). Too small can miss a "
@@ -145,11 +146,11 @@ TUNABLES: tuple[Tunable, ...] = (
             IMMEDIATE, "--retrieval-pool", default_label="top_k × 4 (floor 20)"),
     Tunable("search", "rerank_pool", "int", 0, "Rerank pool",
             "How many of the fused candidates are actually sent to the cross-encoder reranker. "
-            "0 = the built-in formula (top_k × 3, floor 15, cap 60).",
+            "0 = the built-in formula (top_k × 2, floor 15, cap 60).",
             f"Larger improves ranking quality but is the main cost driver of a search (hard ceiling "
             f"{RERANK_POOL_MAX}); with reranking off this pool still determines what a plain "
             "BM25+dense fusion result contains.",
-            IMMEDIATE, "--rerank-pool", default_label="top_k × 3 (floor 15, cap 60)"),
+            IMMEDIATE, "--rerank-pool", default_label="top_k × 2 (floor 15, cap 60)"),
     Tunable("search", "rrf_k", "int", 0, "RRF k",
             f"The reciprocal-rank-fusion constant used to combine BM25 and dense ranks. 0 = the "
             f"built-in default ({RRF_K}).",

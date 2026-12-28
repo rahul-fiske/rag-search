@@ -27,6 +27,11 @@ def tokenize(text: str) -> list[str]:
     return out
 
 
+def idf_of(n: int, df: int) -> float:
+    """The weight of a word that *df* of *n* passages have."""
+    return math.log(1.0 + (n - df + 0.5) / (df + 0.5))
+
+
 class BM25:
     def __init__(self, docs_tokens: list[list[str]], k1: float = BM25_K1, b: float = BM25_B):
         self.k1, self.b = k1, b
@@ -43,7 +48,7 @@ class BM25:
         self._post: dict[str, tuple[np.ndarray, np.ndarray, float]] = {}
         for term, (ids, tfs) in postings.items():
             df = len(ids)
-            idf = math.log(1.0 + (self.n - df + 0.5) / (df + 0.5))
+            idf = idf_of(self.n, df)
             self._post[term] = (
                 np.asarray(ids, dtype=np.int64),
                 np.asarray(tfs, dtype=np.float32),
@@ -59,12 +64,20 @@ class BM25:
             total += 64 + 24                                   # the (ids, tfs, idf) tuple and the float
         return total
 
-    def scores(self, query_tokens: list[str]) -> np.ndarray:
+    def df(self, term: str) -> int:
+        """How many passages have *term*."""
+        entry = self._post.get(term)
+        return 0 if entry is None else len(entry[0])
+
+    def scores(self, query_tokens: list[str], idf_over: "dict[str, float] | None" = None) -> np.ndarray:
+        """The score of every passage; *idf_over* gives the weight of the words when several indexes are searched as one."""
         s = np.zeros(self.n, dtype=np.float32)
         for term in set(query_tokens):
             entry = self._post.get(term)
             if entry is None:
                 continue
             ids, tfs, idf = entry
+            if idf_over is not None:
+                idf = idf_over.get(term, idf)
             s[ids] += idf * (tfs * (self.k1 + 1.0)) / (tfs + self._norm[ids])
         return s

@@ -31,7 +31,7 @@ from ..paths import (ALL_DIR, DEFAULT_TOP_K, EMB_FILE, NODES_FILE, PICTURES_FILE
 from ..publish import read_catalog
 from ..spec import (MAX_TOP_K, RRF_K, SNIPPET_CHARS, clamp_rerank_pool, clamp_retrieval_pool,
                     clamp_rrf_k, parse_stages, rerank_pool, retrieval_pool)
-from .bm25 import BM25, tokenize
+from .bm25 import BM25, idf_of, tokenize
 
 log = logging.getLogger("rag_search.search")
 
@@ -461,56 +461,50 @@ class SearchEngine:
                                    "bm25_score": None, "bm25_rank": None, "dense_score": None, "dense_rank": None,
                                    "picture_score": None, "picture_rank": None})
 
+        # Each retriever gives ONE ranking over all the collections in scope, best score first: a collection with nothing to say
+        # about the query then has no first places to hand out (ranked one by one, twelve collections had twelve of each).
+        lists: dict[str, list[tuple[float, str, int]]] = {}
+        idf = _idf_over([gen.get(c).bm25 for c in wanted], qtok) if use_bm25 else {}
         for coll in wanted:
             data = gen.get(coll)
             keep = _mask(data, only)
             if keep is not None and not keep.any():
                 continue
-            bm25_scores = dense_scores = None
             if use_bm25:
                 t = time.perf_counter()
-                bm25_scores = data.bm25.scores(qtok)
+                bm25_scores = data.bm25.scores(qtok, idf)
                 if keep is not None:
                     bm25_scores = np.where(keep, bm25_scores, 0.0)
-                kw = _top(bm25_scores, pool_n, positive_only=True)
+                lists.setdefault("bm25", []).extend(
+                    (float(bm25_scores[i]), coll, i) for i in _top(bm25_scores, pool_n, positive_only=True))
                 keyword_s += time.perf_counter() - t
-            else:
-                kw = []
             if use_dense:
                 t = time.perf_counter()
                 dense_scores = data.emb @ qvec
                 if keep is not None:
                     dense_scores = np.where(keep, dense_scores, -np.inf)
-                dn = [i for i in _top(dense_scores, pool_n) if np.isfinite(dense_scores[i])]
+                lists.setdefault("dense", []).extend(
+                    (float(dense_scores[i]), coll, i) for i in _top(dense_scores, pool_n) if np.isfinite(dense_scores[i]))
                 dense_s += time.perf_counter() - t
-            else:
-                dn = []
             pq = pvec.get(data.pic_model) if data.pics is not None else None
-            pn: list[tuple[int, float]] = []
             if pq is not None and data.pics is not None and data.pic_rows is not None and data.pics.shape[1] == pq.shape[0]:
                 t = time.perf_counter()
                 pic_scores = data.pics @ pq
                 if keep is not None:
                     pic_scores = np.where(keep[data.pic_rows], pic_scores, -np.inf)
-                pn = [(int(data.pic_rows[j]), float(pic_scores[j])) for j in _top(pic_scores, pool_n)
-                      if np.isfinite(pic_scores[j])]
+                lists.setdefault("picture " + data.pic_model, []).extend(     # scores of two picture models do not compare
+                    (float(pic_scores[j]), coll, int(data.pic_rows[j])) for j in _top(pic_scores, pool_n)
+                    if np.isfinite(pic_scores[j]))
                 pics_s += time.perf_counter() - t
-            # each list votes once per candidate, with its best rank (a photograph's second passage adds nothing)
-            for r, i in enumerate(kw):
-                slot = slot_of(coll, i, data)
-                if slot["bm25_rank"] is None:
+        # each list votes once per candidate, with its best rank (a photograph's second passage adds nothing)
+        for name, found in lists.items():
+            stage = name.split(" ")[0]
+            found.sort(key=lambda x: -x[0])                    # stable: equal scores stay in the order of the collections
+            for r, (score, coll, i) in enumerate(found[:pool_n]):
+                slot = slot_of(coll, i, gen.get(coll))
+                if slot[f"{stage}_rank"] is None:
                     slot["rrf"] += 1.0 / (k + r + 1)
-                    slot["bm25_score"], slot["bm25_rank"] = float(bm25_scores[i]), r + 1
-            for r, i in enumerate(dn):
-                slot = slot_of(coll, i, data)
-                if slot["dense_rank"] is None:
-                    slot["rrf"] += 1.0 / (k + r + 1)
-                    slot["dense_score"], slot["dense_rank"] = float(dense_scores[i]), r + 1
-            for r, (i, score) in enumerate(pn):
-                slot = slot_of(coll, i, data)
-                if slot["picture_rank"] is None:
-                    slot["rrf"] += 1.0 / (k + r + 1)
-                    slot["picture_score"], slot["picture_rank"] = score, r + 1
+                    slot[f"{stage}_score"], slot[f"{stage}_rank"] = score, r + 1
         timing["keyword_ms"] = int(keyword_s * 1000)     # BM25 over all collections in scope
         timing["dense_ms"] = int(dense_s * 1000)         # cosine over all collections in scope
         if use_pics:
@@ -616,6 +610,13 @@ def _mask(data: IndexData, only: "set[str] | None") -> "np.ndarray | None":
     if only is None:
         return None
     return np.fromiter((n["metadata"].get("src_path", "") in only for n in data.nodes), dtype=bool, count=len(data.nodes))
+
+
+def _idf_over(indexes: list[BM25], query_tokens: list[str]) -> dict[str, float]:
+    """How rare each word of the query is over all the collections in scope together, so that their BM25 scores compare: a
+    word that is rare in one collection only because the collection is small does not lift its passages."""
+    n = sum(b.n for b in indexes)
+    return {t: idf_of(n, sum(b.df(t) for b in indexes)) for t in set(query_tokens)}
 
 
 def _picture_of(gen: Generation, slot: dict[str, Any]) -> str | None:

@@ -79,7 +79,7 @@ READ_BY: dict[str, tuple[str, str, str]] = {
     "models.device": ("rag_search.core.embedding", "pick_device", "where the embedder and the reranker run"),
     "models.quantize": ("rag_search.core.embedding", "quantize_mode", "8-bit weights of the embedder and the reranker on the CPU"),
     "indexer.auto_publish": ("rag_search.core.indexer_daemon", "IndexerDaemon", "publish after a successful run"),
-    "search.retrieval_pool": ("rag_search.core.search", "SearchEngine", "candidates per retriever per collection"),
+    "search.retrieval_pool": ("rag_search.core.search", "SearchEngine", "candidates per retriever, over all collections"),
     "search.rrf_k": ("rag_search.core.search", "SearchEngine", "reciprocal rank fusion constant"),
     "search.stages": ("rag_search.core.search", "SearchEngine", "which of keyword, vectors, rerank run"),
     "models.reranker": ("rag_search.paths", "rerank_model_name", "the cross-encoder"),

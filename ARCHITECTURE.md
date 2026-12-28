@@ -347,7 +347,7 @@ Search (one query):
 | S2 | Keyword | CPU | query | BM25 over the chunk text: exact terms, identifiers, versions; the pool size below applies to both retrievers | `search.retrieval_pool` |
 | S3 | Vectors | GPU | query | cosine similarity of the query vector with every passage vector; the models are loaded when the search daemon starts | `search.prewarm` |
 | S3b | Picture vectors (optional) | GPU | query | the query through the picture model's text side ("a photo of ...") against every photograph's picture vector; no floor (the reranker keeps photographs out of document queries) | – |
-| S4 | Fuse | CPU | query | reciprocal rank fusion of the three lists (keyword, text vectors, picture vectors) into one pool | `search.rrf_k`, `search.stages` |
+| S4 | Fuse | CPU | query | reciprocal rank fusion of the three lists (keyword, text vectors, picture vectors) into one pool; each list is one ranking over all the collections searched, so a collection with nothing to say gets no first places | `search.rrf_k`, `search.stages` |
 | S5 | Rerank (optional) | GPU | query | a cross-encoder reads query and passage together and re-orders the best candidates; the multimodal one (Qwen3-VL-Reranker) also looks at the picture of each photograph | `models.reranker`, `search.rerank_pool`, `models.rerank_batch`, `models.rerank_max_len` |
 | S6 | Top k | CPU | query | the best passages with page, heading, snippet and score | `search.top_k` |
 
@@ -946,7 +946,8 @@ Before any reader is changed, how well a page is read is *measured* on pages wit
   KEYWORD BRANCH (skipped if "bm25" not          DENSE BRANCH (skipped if "dense" not           │
   in `stages`)                                   in `stages` -- the embed call itself           │
   tokenize(query)                                is skipped, not just the dot product)          │
-  BM25 score of every chunk                      bge-m3 encode(query)  ─▶ q (unit vector)        │
+  BM25 score of every chunk (word weights         bge-m3 encode(query)  ─▶ q (unit vector)        │
+  over all the collections in scope)                                                             │
   keep the best pool_n chunks with score > 0     cosine = embeddings @ q                         │
                                                   keep the best pool_n chunks                     │
         │  ranked list A                            │  ranked list B                           │
@@ -956,8 +957,8 @@ Before any reader is changed, how well a page is read is *measured* on pages wit
               │no                    score(chunk) = 1/(k + rank in A) + 1/(k + rank in B)        │
               ▼                      (k = 60 by default, or `rrf_k`; rank starts at 1; a chunk   │
       rank by that one stage's       missing from a list adds nothing for that list; chunks are  │
-      raw score instead -- RRF       keyed by (collection, id), so all collections share one     │
-      over one list is just its      pool)                                                       │
+      raw score instead -- RRF       keyed by (collection, id); each list ranks ALL the          │
+      over one list is just its      collections in scope together, best score first)                                                      │
       rank order, discarding                        ▼                                            │
       the score magnitude            keep the top max(2 x top_k, 15) chunks, at most 60 by       │
                                       default, or `rerank_pool` (clamped to <= 100)               │
