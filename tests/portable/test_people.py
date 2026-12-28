@@ -212,20 +212,28 @@ class NamesTests(PeopleCase):
         with self.assertRaises(faces.StoreError):
             self.st.person_id("a, b", create=True)
 
-    def test_the_other_names_and_the_groups_of_a_person_are_set_together_or_not_at_all(self):
+    def test_the_other_names_and_the_groups_of_many_people_are_set_together_or_not_at_all(self):
         avni, sam = self.st.person_id("Avni", create=True), self.st.person_id("Samidha", create=True)
-        fam, trek = self.st.group_id("family", create=True), self.st.group_id("trekkers", create=True)
+        fam = self.st.group_id("family", create=True)
         self.st.set_members(fam, [sam])
-        self.assertEqual(self.st.set_person(avni, aliases=["me", " Avi "], groups=[fam, trek]), {"aliases": ["me", "Avi"], "groups": [fam, trek]})
-        self.assertEqual(self.st.set_person(avni, groups=[trek]), {"aliases": ["me", "Avi"], "groups": [trek]})
-        self.assertEqual(self.st.set_person(avni, aliases=[]), {"aliases": [], "groups": [trek]})
-        self.assertEqual({g["name"]: g["members"] for g in self.st.groups()}, {"family": [sam], "trekkers": [avni]})    # the others stay
-        for bad in ({"aliases": ["Samidha"], "groups": [fam]}, {"aliases": ["ok"], "groups": [99]}):
-            with self.assertRaises(faces.StoreError):
-                self.st.set_person(avni, **bad)
-        self.assertEqual(self.st.set_person(avni), {"aliases": [], "groups": [trek]})
-        with self.assertRaises(faces.StoreError):
-            self.st.set_person(99, groups=[fam])
+
+        def now():
+            return ({p["name"]: p["aliases"] for p in self.st.people()},
+                    {g["name"]: sorted(g["members"]) for g in self.st.groups()})
+        self.st.set_people([{"person": avni, "aliases": ["me", " Avi ", "avi", ""], "groups": [fam, "Trekkers"]},
+                            {"person": sam, "groups": ["trekkers", "FAMILY"]}])     # one new group, and one known by its name
+        self.assertEqual(now(), ({"Avni": ["me", "avi"], "Samidha": []}, {"family": [avni, sam], "Trekkers": [avni, sam]}))
+        self.st.set_people([{"person": sam, "aliases": ["me"]}, {"person": avni, "aliases": []}])       # a name moves to another person
+        self.assertEqual(now(), ({"Avni": [], "Samidha": ["me"]}, {"family": [avni, sam], "Trekkers": [avni, sam]}))
+        before = now()
+        for bad in ([{"person": avni, "groups": []}, {"person": sam, "aliases": ["Avni"]}],              # another person's name
+                    [{"person": avni, "aliases": ["x"]}, {"person": sam, "aliases": ["X"]}],             # the same name twice
+                    [{"person": avni, "aliases": ["family"]}], [{"person": avni, "groups": ["Samidha"]}],
+                    [{"person": avni, "aliases": ["hikers"], "groups": ["Hikers"]}],
+                    [{"person": avni, "aliases": ["ok"], "groups": [99]}], [{"person": 99, "groups": [fam]}]):
+            with self.assertRaises(faces.StoreError, msg=str(bad)):
+                self.st.set_people(bad)
+            self.assertEqual(now(), before)
 
     def test_a_face_is_one_person(self):
         (a1,) = self.photo("s1", like(A))
@@ -413,12 +421,12 @@ class DashboardTests(PeopleCase):
         self.assertEqual((js["name"], js["labelled_total"], js["photos"]), ("Avni", 2, 1))
         st, js, _p, _h = dash.req("GET", "/api/people")
         self.assertEqual(js["people"][0]["groups"], ["family"])
-        st, js, _p, _h = dash.req("POST", "/api/people/edit", {"person": avni, "aliases": "me, Avi", "groups": []})
-        self.assertEqual((st, js["aliases"], js["groups"]), (200, ["me", "Avi"], []))
-        st, js, _p, _h = dash.req("POST", "/api/people/edit", {"person": avni, "groups": [99]})
-        self.assertEqual(st, 400)
+        st, js, _p, _h = dash.req("POST", "/api/people/details", {"people": [{"person": avni, "aliases": ["me", "Avi"], "groups": ["trekkers"]}]})
+        self.assertEqual((st, js["people"][0]["aliases"], [g["name"] for g in js["groups"] if avni in g["members"]]), (200, ["me", "Avi"], ["trekkers"]))
+        for bad in ("x", [1], [{"person": "1"}], [{"person": avni, "aliases": "me"}], [{"person": avni, "groups": [None]}], [{"person": avni, "groups": [99]}]):
+            self.assertEqual(dash.req("POST", "/api/people/details", {"people": bad})[0], 400, bad)
         st, js, _p, _h = dash.req("GET", "/api/people")
-        self.assertEqual((js["people"][0]["aliases"], js["people"][0]["groups"]), (["me", "Avi"], []))
+        self.assertEqual((js["people"][0]["aliases"], js["people"][0]["groups"]), (["me", "Avi"], ["trekkers"]))
         st, _js, payload, hdrs = dash.req("GET", f"/api/people/face?id={a1}")
         self.assertEqual((st, payload, hdrs["Content-Type"]), (200, b"jpg", "image/jpeg"))
         st, js, _p, _h = dash.req("POST", "/api/people/group/create", {"name": "Avni"})

@@ -507,9 +507,19 @@ table.cost tr.total td { border-top: 1px solid var(--line); }
 .facebox.q-yes .facewrap::after, .facebox.q-no .facewrap::after, .facebox.q-off .facewrap::after { position: absolute; left: 4px; top: 4px; width: 20px; height: 20px; border-radius: 50%; color: #fff; font-size: 12px; line-height: 20px; text-align: center; }
 .facebox.q-yes .facewrap::after { content: '\2713'; background: var(--ok); } .facebox.q-no .facewrap::after, .facebox.q-off .facewrap::after { content: '\2715'; background: var(--muted); }
 .face-actions .btn.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
-.pendbar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 10px; padding: 8px 14px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--panel); box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+.pendbar { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 10px; padding: 8px 14px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--panel); box-shadow: 0 6px 24px rgba(0,0,0,.25); }
 .pv-pend { display: flex; align-items: center; gap: 10px; padding: 0 14px; } .pv-pend:empty { display: none; }
-.group-boxes { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; vertical-align: middle; } .group-boxes .check { display: inline-flex; align-items: center; gap: 4px; margin: 0; white-space: nowrap; }
+/* the other names and the groups of a person: plain text until pointed at, outlined when changed and not saved */
+.alias-text, .group-pick { font: inherit; color: inherit; text-align: left; background: none; border: 1px solid transparent; border-radius: 6px; padding: 1px 6px; margin-left: -7px; cursor: pointer; }
+.group-pick { border-color: var(--line-2); margin-left: 0; }
+/* the text and the field take the same room: leaving the field must not move what is being clicked */
+.alias-cell { display: inline-block; width: 190px; } .alias-text, .alias-cell input { box-sizing: border-box; width: 100%; line-height: 1.5; }
+.alias-text:hover:not(:disabled), .alias-text:focus-visible, .group-pick:hover:not(:disabled) { border-color: var(--accent); }
+.alias-text.changed, .group-pick.changed, input.changed { border-color: var(--warn); background: var(--warn-soft); }
+.alias-cell input { font: inherit; line-height: 1.5; padding: 1px 6px; margin-left: -7px; border-radius: 6px; }
+table.plain tr:has(.alias-cell) > td { vertical-align: baseline; }
+.group-menu { position: fixed; inset: auto; margin: 0; padding: 10px 12px; min-width: 200px; max-height: 60vh; overflow: auto; color: inherit; background: var(--panel); border: 1px solid var(--line-2); border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+.group-menu .check { display: flex; padding: 3px 0; } .group-menu input[type=text] { width: 140px; }
 .people-status { position: fixed; left: 18px; bottom: 64px; z-index: 20; }
 .facebox { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .face-actions { display: flex; gap: 2px; }

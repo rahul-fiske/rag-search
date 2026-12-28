@@ -1158,10 +1158,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"ok": True, **r})
                 if action == "aliases":
                     return self._json({"ok": True, "aliases": st.set_aliases(one("person"), text("aliases").split(","))})
-                if action == "edit":                       # the other names and the groups of one person, together
-                    return self._json({"ok": True, **st.set_person(
-                        one("person"), aliases=text("aliases").split(",") if "aliases" in body else None,
-                        groups=ints("groups") if "groups" in body else None)})
+                if action == "details":                    # the other names and the groups of many people, saved together
+                    todo = body.get("people")
+                    if not isinstance(todo, list) or len(todo) > 5000:
+                        raise faces.StoreError("people must be a list of at most 5000 changes")
+                    for e in todo:
+                        if not isinstance(e, dict) or type(e.get("person")) is not int or any(
+                                not isinstance(e.get(k, []), list) for k in ("aliases", "groups")) or any(
+                                type(g) not in (int, str) for g in e.get("groups", [])):
+                            raise faces.StoreError("each change is {person, aliases: [...], groups: [id or new name, ...]}")
+                    return self._json({"ok": True, **st.set_people(todo)})
                 if action == "delete":
                     st.delete_person(one("person"))
                     return self._json({"ok": True})

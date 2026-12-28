@@ -29,12 +29,13 @@
   const ask = kind => { const n = asked[kind] = (asked[kind] || 0) + 1; return () => asked[kind] === n; };
   /* Draw a card again without taking away the field being typed in (fields carry data-k), nor moving it on the screen. A block
      being worked on without a field in focus (*block*, its data-g) stays where it is too. */
+  let drawing = false;            // a field that goes away because its card is drawn again was not left by the user
   function redraw(card, draw, block) {
     const a = document.activeElement, k = a && card.contains(a) && a.dataset.k, at = k ? [a.selectionStart, a.selectionEnd] : null;
     const find = (what, v) => v ? [...card.querySelectorAll(`[data-${what}]`)].find(x => x.dataset[what] === String(v)) : null;
     const spot = () => { const el = find('g', block) || find('k', k); return el && el.getBoundingClientRect(); };
     const was = spot(), seen = was && was.bottom > 0 && was.top < window.innerHeight;
-    draw();
+    drawing = true; try { draw(); } finally { drawing = false; }
     const b = find('k', k), now = spot();
     if (b) { b.focus({ preventScroll: true }); b.setSelectionRange(...at); }
     if (seen && now) window.scrollBy(0, now.top - was.top);
@@ -57,17 +58,31 @@
     }
     renderPendBar();
   }
-  const pendContent = () => pending.size ? [
-    h('span', null, `${num(pending.size)} unsaved change${pending.size === 1 ? '' : 's'}`),
+  /* The other names and the groups changed in the People list or on a person's card, not saved yet:
+     person id -> { aliases: text, groups: Set of group ids and names of new groups }, only what differs from the store. */
+  const edits = new Map();
+  const unsaved = () => pending.size + edits.size;
+  const pendContent = () => unsaved() ? [
+    h('span', null, `${num(unsaved())} unsaved change${unsaved() === 1 ? '' : 's'}`),
     h('button', { class: 'btn small primary', disabled: readOnly() || savingPending, on: { click: savePending } }, savingPending ? 'Saving\u2026' : 'Save changes'),
     h('button', { class: 'btn small', disabled: savingPending, on: { click: discardPending } }, 'Discard')] : [];
   function renderPendBar() {
-    if (refs.pendbar) { fill(refs.pendbar, ...pendContent()); refs.pendbar.classList.toggle('hidden', !pending.size); }
+    if (refs.pendbar) { fill(refs.pendbar, ...pendContent()); refs.pendbar.classList.toggle('hidden', !unsaved()); }
     const v = viewer && viewer.querySelector('#pv-pend'); if (v) fill(v, ...pendContent());
   }
   let savingPending = false;
   async function savePending() {
     if (savingPending) return;
+    savingPending = true; renderPendBar();
+    let ticks = false, details = false;
+    try { await during('Saving\u2026', async () => { ticks = await saveTicks(); details = await saveEdits(); }); } finally { savingPending = false; }
+    renderPendBar();
+    if (!ticks && !details) return;
+    refreshAll();
+    if (ticks && viewerAt && viewer && viewer.open) await paintPhoto(viewerAt.face, viewerAt.selected);
+  }
+  async function saveTicks() {
+    if (!pending.size) return false;
     const ops = [], by = new Map();
     const sent = new Map(pending);              // a tick made while these are being saved stays queued
     for (const [face, { op, person }] of sent) {
@@ -75,19 +90,30 @@
       if (!by.has(k)) { const o = { op, person, faces: [] }; by.set(k, o); ops.push(o); }
       by.get(k).faces.push(face);
     }
-    savingPending = true; renderPendBar();
-    let r;
-    try { r = await during('Saving\u2026', () => api('people/batch', { ops })); } finally { savingPending = false; }
-    if (r.ok === false) { toast(r.error || 'could not save the changes', 'bad'); renderPendBar(); return; }
+    const r = await act('people/batch', { ops });
+    if (r.ok === false) return false;
     for (const [face, change] of sent) if (pending.get(face) === change) pending.delete(face);
-    toast(`Saved ${num(r.applied)} change(s)`, 'ok'); renderPendBar(); refreshAll();
-    if (viewerAt && viewer && viewer.open) await paintPhoto(viewerAt.face, viewerAt.selected);
+    toast(`Saved ${num(r.applied)} change(s)`, 'ok');
+    return true;
+  }
+  const words = text => text.split(',').map(w => w.trim()).filter(Boolean);
+  async function saveEdits() {
+    if (!edits.size) return false;
+    const wire = (id, e) => Object.assign({ person: id }, e.aliases === undefined ? {} : { aliases: words(e.aliases) }, e.groups ? { groups: [...e.groups] } : {});
+    const sent = new Map([...edits].map(([id, e]) => [id, JSON.stringify(wire(id, e))]));
+    const r = await act('people/details', { people: [...sent.values()].map(t => JSON.parse(t)) }, `Saved the changes to ${num(sent.size)} ${sent.size === 1 ? 'person' : 'people'}`);
+    if (r.ok === false) return false;           // nothing was saved: the changes stay, to be put right
+    for (const [id, t] of sent) if (edits.has(id) && JSON.stringify(wire(id, edits.get(id))) === t) edits.delete(id);
+    data.groups = r.groups;
+    (data.people || []).forEach(p => { const now = r.people.find(x => x.id === p.id); if (now) p.aliases = now.aliases; p.groups = r.groups.filter(g => g.members.includes(p.id)).map(g => g.name); });
+    tidyEdits(); renderGroups(); (data.people || []).forEach(p => paintDetails(p.id));
+    return true;
   }
   async function discardPending() {
-    pending.clear(); renderPerson(); renderPendBar();
+    pending.clear(); edits.clear(); typing = null; renderPerson(); if (data) renderPeople(); renderPendBar();
     if (viewerAt && viewer && viewer.open) await paintPhoto(viewerAt.face, viewerAt.selected);
   }
-  window.addEventListener('beforeunload', e => { if (pending.size) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', e => { if (unsaved()) { e.preventDefault(); e.returnValue = ''; } });
 
   const splitFile = f => [f.slice(0, f.indexOf('/')), f.slice(f.indexOf('/') + 1)];       // "collection/path" of the Files tab
   const faceImg = (f, extra) => h('img', Object.assign({ class: 'face', src: 'api/people/face?id=' + f, loading: 'lazy', alt: '', width: 72, height: 72 }, extra || {}));
@@ -196,7 +222,7 @@
       if (data) toast(r.error || 'cannot read the people store', 'bad'); else { fill(refs.setup, why()); fill(refs.people); fill(refs.groups); }
       return;
     }
-    data = r; renderSetup(); renderPeople(); renderGroups(); renderList();
+    data = r; tidyEdits(); renderPendBar(); renderSetup(); renderPeople(); renderGroups(); renderList();
     if (person && !person.loading) renderPerson();            // its aliases are part of this answer
   }
   async function loadClusters() {
@@ -352,56 +378,122 @@
 
   /* ---- people ---- */
   const groupsOf = id => (data && data.groups || []).filter(g => g.members.includes(id)).map(g => g.id);
-  /* A tick box for every group, for one person: *mine* (a Set of group ids) follows the ticks. */
-  const groupBoxes = (mine, ro) => (data.groups || []).length ? h('span', { class: 'group-boxes' }, data.groups.map(g =>
-    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: mine.has(g.id), disabled: ro, on: { change: e => { e.target.checked ? mine.add(g.id) : mine.delete(g.id); } } }), g.name)))
-    : h('span', { class: 'muted small' }, 'no groups yet: make one under Groups');
-  /* Save the other names and the groups of a person; both cards show them at once, the rest follows. */
-  async function savePerson(id, aliases, mine, btn) {
-    const r = await post('edit', { person: id, aliases, groups: [...mine] }, 'Saved', btn);
-    if (r.ok === false) return false;
-    const p = (data.people || []).find(x => x.id === id);
-    data.groups.forEach(g => { g.members = g.members.filter(m => m !== id).concat(r.groups.includes(g.id) ? [id] : []); });
-    if (p) { p.aliases = r.aliases; p.groups = data.groups.filter(g => r.groups.includes(g.id)).map(g => g.name); }
-    renderGroups();
-    return true;
+  const personOf = id => (data.people || []).find(p => p.id === id) || {};
+  const aliasText = id => { const e = edits.get(id); return e && e.aliases !== undefined ? e.aliases : (personOf(id).aliases || []).join(', '); };
+  const groupSet = id => { const e = edits.get(id); return new Set(e && e.groups || groupsOf(id)); };
+  const same = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+  function edit(id, what, value) {
+    const e = Object.assign({}, edits.get(id)); e[what] = value;
+    if (e.aliases !== undefined && words(e.aliases).join() === (personOf(id).aliases || []).join()) delete e.aliases;
+    if (e.groups && same([...e.groups], groupsOf(id))) delete e.groups;
+    if (Object.keys(e).length) edits.set(id, e); else edits.delete(id);
+    renderPendBar(); paintDetails(id);
   }
-  let editing = null;             // the row being edited: { id, aliases, groups }, kept over a refresh
+  /* After the store is read again: a new group that is there now is known by its id, and people and groups that are gone go. */
+  function tidyEdits() {
+    for (const [id, e] of [...edits]) {
+      if (!personOf(id).id) { edits.delete(id); continue; }
+      if (e.groups) e.groups = new Set([...e.groups].map(g => { const g2 = typeof g === 'string' ? data.groups.find(x => x.name.toLowerCase() === g.toLowerCase()) : null; return g2 ? g2.id : g; })
+        .filter(g => typeof g === 'string' || data.groups.some(x => x.id === g)));
+      if (e.groups && same([...e.groups], groupsOf(id))) delete e.groups;
+      if (e.aliases !== undefined && words(e.aliases).join() === (personOf(id).aliases || []).join()) delete e.aliases;
+      if (!Object.keys(e).length) edits.delete(id);
+    }
+  }
+  /* The same two things are shown in the list and on the open card: a change in one is painted in both, in place, so that
+     nothing under the pointer is drawn again. */
+  const rows = new Map();         // person id -> function that paints the row's two cells
+  let paintCard = null;           // ... and the open card's fields
+  function paintDetails(id) { const row = rows.get(id); if (row) row(); if (person && person.id === id && paintCard) paintCard(); }
+
+  /* The groups of a person: a drop-down of tick boxes, with a field to make a new group. */
+  let menu = null, menuFor = null;
+  function groupButton(id, ro) {
+    let wasOpen = false;
+    const b = h('button', { class: 'group-pick', type: 'button', disabled: ro, 'aria-haspopup': 'dialog', 'aria-label': `Groups of ${personOf(id).name}`, on: {
+      pointerdown: () => { wasOpen = menuFor === id && menu.matches(':popover-open'); }, click: () => { if (!wasOpen) openMenu(id, b); wasOpen = false; } } });
+    b.paint = () => {
+      const names = [...groupSet(id)].map(g => typeof g === 'string' ? g : (data.groups.find(x => x.id === g) || {}).name).filter(Boolean);
+      fill(b, names.length ? names.join(', ') : h('span', { class: 'muted' }, 'none'), h('span', { class: 'muted', 'aria-hidden': 'true' }, ' \u25be'));
+      b.classList.toggle('changed', !!(edits.get(id) || {}).groups);
+    };
+    b.paint();
+    return b;
+  }
+  function openMenu(id, at) {
+    if (!menu) {
+      menu = h('div', { class: 'group-menu', popover: 'auto', role: 'dialog', 'aria-label': 'Groups' }); document.body.append(menu);
+      window.addEventListener('scroll', () => { if (menu.matches(':popover-open')) menu.hidePopover(); }, { passive: true });
+    }
+    const draw = () => {
+      const mine = groupSet(id), made = new Set([...edits.values()].flatMap(e => [...(e.groups || [])]).filter(g => typeof g === 'string'));
+      const box = (g, name, isNew) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: mine.has(g), on: { change: e => { const now = groupSet(id); e.target.checked ? now.add(g) : now.delete(g); edit(id, 'groups', now); } } }),
+        name, isNew ? h('span', { class: 'muted small' }, '(new)') : null);
+      const input = h('input', { type: 'text', placeholder: 'New group', 'aria-label': 'New group', maxlength: 80 });
+      const add = () => {
+        const n = input.value.trim(); if (!n) return;
+        if (n.includes(',')) { toast('A group name cannot have a comma', 'bad'); return; }
+        const low = n.toLowerCase(), known = data.groups.find(g => g.name.toLowerCase() === low), staged = [...made].find(m => m.toLowerCase() === low);
+        const now = groupSet(id); now.add(known ? known.id : staged || n); edit(id, 'groups', now); draw(); menu.querySelector('input[type=text]').focus();
+      };
+      input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+      fill(menu, data.groups.map(g => box(g.id, g.name)), [...made].map(n => box(n, n, true)),
+        h('div', { class: 'row', style: { gap: '6px', flexWrap: 'nowrap' } }, input, h('button', { class: 'btn small', on: { click: add } }, 'Add')));
+    };
+    draw(); menuFor = id; menu.showPopover();
+    const b = at.getBoundingClientRect(), m = menu.getBoundingClientRect();
+    menu.style.left = Math.max(8, Math.min(b.left, window.innerWidth - m.width - 8)) + 'px';
+    menu.style.top = (b.bottom + m.height + 8 > window.innerHeight ? Math.max(8, b.top - m.height - 4) : b.bottom + 4) + 'px';
+  }
+  /* The other names of a person: a click turns them into a field; leaving it (or Enter) keeps the change for "Save changes",
+     Escape puts back what was there. */
+  let typing = null;              // { id, was } while a field is open in the list
+  function aliasCell(id, ro) {
+    const cell = h('span', { class: 'alias-cell' });
+    const show = () => {
+      const text = aliasText(id), open = () => { typing = { id, was: aliasText(id) }; field(); const i = cell.firstChild; i.focus(); i.select(); };
+      fill(cell, h('button', { class: 'alias-text' + ((edits.get(id) || {}).aliases !== undefined ? ' changed' : ''), type: 'button', disabled: ro, title: 'click to change', 'aria-label': `Other names of ${personOf(id).name}: ${text || 'none'}`, on: { click: open } },
+        text || h('span', { class: 'muted' }, 'add')));
+    };
+    const close = () => { if (drawing || !typing || typing.id !== id) return; typing = null; show(); };
+    const done = () => { close(); if (cell.firstChild) cell.firstChild.focus(); };
+    const field = () => {
+      const input = h('input', { type: 'text', 'data-k': 'alias', value: aliasText(id), placeholder: 'me, papa', 'aria-label': `other names of ${personOf(id).name}`, on: {
+        input: () => edit(id, 'aliases', input.value),
+        keydown: e => { if (e.key === 'Enter') { e.preventDefault(); done(); } else if (e.key === 'Escape') { e.preventDefault(); if (typing) edit(id, 'aliases', typing.was); done(); } },
+        blur: close } });
+      fill(cell, input);
+    };
+    cell.paint = () => { if (!typing || typing.id !== id) show(); };
+    if (typing && typing.id === id) field(); else show();
+    return cell;
+  }
+
   const renderPeople = () => redraw(refs.people, drawPeople);
   function drawPeople() {
     const ps = data.people || [], ro = readOnly();
+    rows.clear();
     const row = p => {
-      const e = editing && editing.id === p.id ? editing : null, cells = [];
-      if (e) {
-        const input = h('input', { type: 'text', 'data-k': 'row', value: e.aliases, placeholder: 'me, papa', 'aria-label': `other names of ${p.name}`, style: { width: '100%', minWidth: '140px' }, on: { input: () => { e.aliases = input.value; } } });
-        const save = async () => { if (await savePerson(p.id, e.aliases, e.groups, btn)) { if (editing === e) editing = null; renderPeople(); if (person && person.id === p.id && !person.loading) { fields = null; renderPerson(); } } };
-        const btn = h('button', { class: 'btn small primary', on: { click: save } }, 'Save');
-        const cancel = () => { editing = null; renderPeople(); };
-        const keysOf = ev => { if (ev.key === 'Enter') { ev.preventDefault(); save(); } else if (ev.key === 'Escape') { ev.preventDefault(); cancel(); } };
-        input.addEventListener('keydown', keysOf);
-        cells.push(input, groupBoxes(e.groups, ro), h('span', { class: 'row', style: { gap: '6px', flexWrap: 'nowrap', justifyContent: 'flex-end' } }, btn, h('button', { class: 'btn small', on: { click: cancel } }, 'Cancel')));
-      } else {
-        const open = () => { editing = { id: p.id, aliases: (p.aliases || []).join(', '), groups: new Set(groupsOf(p.id)) }; renderPeople(); const i = refs.people.querySelector('[data-k="row"]'); if (i) i.focus(); };
-        cells.push((p.aliases || []).join(', '), (p.groups || []).join(', '),
-          h('button', { class: 'btn tiny', disabled: ro, title: `other names and groups of ${p.name}`, 'aria-label': `Edit ${p.name}`, on: { click: open } }, 'Edit'));
-      }
+      const names = aliasCell(p.id, ro), groups = groupButton(p.id, ro);
+      rows.set(p.id, () => { names.paint(); groups.paint(); });
       return h('tr', { class: person && person.id === p.id ? 'sel' : '', 'data-g': 'p' + p.id },
         h('td', null, h('a', { href: '#/people', on: { click: ev => { ev.preventDefault(); loadPerson(p.id); } } }, p.name)),
-        h('td', { class: e ? '' : 'muted' }, cells[0]), h('td', { class: e ? '' : 'muted' }, cells[1]),
+        h('td', null, names), h('td', null, groups),
         h('td', { class: 'num' }, num(p.photos)), h('td', { class: 'num' }, `${num(p.labelled)} / ${num(p.auto)}`),
-        h('td', { class: 'num' }, p.suggested ? num(p.suggested) : ''), h('td', { class: 'num' }, cells[2]));
+        h('td', { class: 'num' }, p.suggested ? num(p.suggested) : ''));
     };
-    fill(refs.people, h('div', { class: 'card-head' }, h('h2', null, 'People')),
+    fill(refs.people, h('div', { class: 'card-head' }, h('h2', null, 'People'), ps.length && !ro ? h('span', { class: 'muted small' }, 'Click the other names or the groups to change them, for as many people as you like, then save them all.') : ''),
       ps.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'plain' },
-        h('thead', null, h('tr', null, ['Name', 'Also called', 'Groups', 'Photographs', 'Faces named / matched', 'To check', ''].map((t, n) => h('th', { class: n >= 3 && n <= 5 ? 'num' : '' }, t)))),
+        h('thead', null, h('tr', null, ['Name', 'Also called', 'Groups', 'Photographs', 'Faces named / matched', 'To check'].map((t, n) => h('th', { class: n >= 3 && n <= 5 ? 'num' : '' }, t)))),
         h('tbody', null, ps.map(row)))) :
         h('p', { class: 'muted' }, 'Nobody is named yet: give a name under “Who is this?”.'));
   }
 
-  let fields = null;              // the name and the aliases of the open card, to keep what is typed there over a refresh
+  let fields = null;              // the name field of the open card, to keep what is typed there over a refresh
   const edited = (id, k, now) => fields && fields.id === id && fields[k].value !== fields[k + '0'] ? fields[k].value : now;
   const renderPerson = () => redraw(refs.person, drawPerson);
   function drawPerson() {
+    paintCard = null;
     if (!person) { fields = null; fill(refs.person); refs.person.classList.add('hidden'); return; }
     refs.person.classList.remove('hidden');
     if (person.loading) {
@@ -410,13 +502,13 @@
         wait('Loading the photographs\u2026'));
       return;
     }
-    const ro = readOnly(), p = person, info = (data.people || []).find(x => x.id === p.id) || {};
-    const aliases = (info.aliases || []).join(', ');
+    const ro = readOnly(), p = person;
     const nameIn = h('input', { type: 'text', 'data-k': 'name', value: edited(p.id, 'name', p.name), disabled: ro, style: { width: '200px' } });
-    const aliasIn = h('input', { type: 'text', 'data-k': 'aliases', value: edited(p.id, 'aliases', aliases), placeholder: 'me, papa', disabled: ro, style: { width: '200px' } });
-    const now = groupsOf(p.id), key = ids => [...ids].sort().join(), kept = fields && fields.id === p.id && key(fields.mine) !== fields.mine0;
-    const mine = kept ? fields.mine : new Set(now);
-    fields = { id: p.id, name: nameIn, name0: p.name, aliases: aliasIn, aliases0: aliases, mine, mine0: key(now) };
+    const aliasIn = h('input', { type: 'text', 'data-k': 'aliases', value: aliasText(p.id), placeholder: 'me, papa', disabled: ro, style: { width: '200px' }, on: { input: () => edit(p.id, 'aliases', aliasIn.value) } });
+    const groupsIn = groupButton(p.id, ro);
+    paintCard = () => { if (document.activeElement !== aliasIn) aliasIn.value = aliasText(p.id); aliasIn.classList.toggle('changed', (edits.get(p.id) || {}).aliases !== undefined); groupsIn.paint(); };
+    paintCard();
+    fields = { id: p.id, name: nameIn, name0: p.name };
     const rename = async e => {
       const btn = e.currentTarget;
       const n = nameIn.value.trim(); if (!n || n === p.name) return;
@@ -428,7 +520,6 @@
       if (r.ok === false) { toast(r.error || 'failed', 'bad'); return; }
       toast('Saved', 'ok'); fields = null; refreshAll(); if (r.merged_into) loadPerson(r.merged_into);
     };
-    const saveDetails = async e => { if (await savePerson(p.id, aliasIn.value, mine, e.currentTarget)) { fields = null; renderPerson(); renderPeople(); } };
     const del = async e => {
       const btn = e.currentTarget;
       if (!await confirmDialog(`Forget ${p.name}?`, 'The name and the faces you named go; the faces themselves stay, unnamed.', 'Forget', true)) return;
@@ -450,8 +541,7 @@
         h('div', { class: 'spacer' }, h('button', { class: 'btn small', on: { click: () => loadPerson(null) } }, 'Close'))),
       h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } },
         h('label', null, 'Name ', nameIn), h('button', { class: 'btn small', disabled: ro, on: { click: rename } }, 'Rename'),
-        h('label', null, 'Also called ', aliasIn), h('span', null, 'Groups ', groupBoxes(mine, ro)),
-        h('button', { class: 'btn small', disabled: ro, title: 'save the other names and the groups', on: { click: saveDetails } }, 'Save'),
+        h('label', null, 'Also called ', aliasIn), h('span', null, 'Groups ', groupsIn),
         h('button', { class: 'btn small danger', disabled: ro, on: { click: del } }, 'Forget')),
       h('p', { class: 'small muted', style: { margin: '6px 0 0' } }, 'A search can use any of these names; give yourself “me” to search “me and Samidha”. Giving the name of another person merges the two.'),
       section('Is this ' + p.name + '?', p.suggested_total ? `${num(p.suggested_total)} face(s) look somewhat like ${p.name}, the closest first.` : '', p.suggested,

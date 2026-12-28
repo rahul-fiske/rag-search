@@ -530,22 +530,55 @@ class Store:
             self.con.execute("DELETE FROM members WHERE grp = ?", (group,))
             self.con.executemany("INSERT OR IGNORE INTO members (grp, person) VALUES (?, ?)", [(group, int(p)) for p in people])
 
-    def set_person(self, person: int, *, aliases: Iterable[str] | None = None, groups: Iterable[int] | None = None) -> dict[str, Any]:
-        """The other names of *person* and the groups they are in, each left as it is when None; nothing is changed when
-        any of it cannot be."""
-        if not self.con.execute("SELECT 1 FROM people WHERE id = ?", (person,)).fetchone():
-            raise StoreError("no such person")
-        ids = None if groups is None else sorted({int(g) for g in groups})
-        if ids is not None and set(ids) - {g["id"] for g in self.groups()}:
-            raise StoreError("no such group")
-        if aliases is not None:
-            self.set_aliases(person, aliases)
-        if ids is not None:
-            with self.con:
-                self.con.execute("DELETE FROM members WHERE person = ?", (person,))
-                self.con.executemany("INSERT INTO members (grp, person) VALUES (?, ?)", [(g, person) for g in ids])
-        return {"aliases": next(p["aliases"] for p in self.people() if p["id"] == person),
-                "groups": [g["id"] for g in self.groups() if person in g["members"]]}
+    def set_people(self, edits: Iterable[dict[str, Any]]) -> dict[str, Any]:
+        """The other names and the groups of many people at once: ``{"person": id, "aliases": [...], "groups": [id or new
+        name, ...]}``, what is not given being left as it is.  A group given by a name nobody has yet is made.  All of it is
+        checked as it will be in the end (so a name can move from one person to another) and saved together, or none of it."""
+        people = {p["id"]: p for p in self.people()}
+        groups = {g["id"]: g["name"] for g in self.groups()}
+        by_name = {name.casefold(): gid for gid, name in groups.items()}
+        fresh: dict[str, str] = {}                              # new groups, by their name in small letters
+        aliases: dict[int, list[str]] = {}
+        member: dict[int, set[int | str]] = {}
+        for e in edits:
+            pid = int(e["person"])
+            if pid not in people:
+                raise StoreError("no such person")
+            if e.get("aliases") is not None:
+                words = (self._clean(a) for a in e["aliases"] if str(a).strip())
+                aliases[pid] = people[pid]["aliases"] = list({a.casefold(): a for a in words}.values())
+            if e.get("groups") is not None:
+                member[pid] = set()
+                for g in e["groups"]:
+                    if isinstance(g, str):
+                        g = self._clean(g)
+                        low = g.casefold()
+                        if low not in by_name:
+                            fresh.setdefault(low, g)
+                        g = by_name.get(low, low)
+                    elif g not in groups:
+                        raise StoreError("no such group")
+                    member[pid].add(g)
+        taken = {p["name"].casefold(): (f"person {p['name']!r}", pid) for pid, p in people.items()}
+        taken.update({name.casefold(): (f"group {name!r}", None) for name in groups.values()})
+        for pid, p in people.items():
+            for a in p["aliases"]:
+                what, whose = taken.setdefault(a.casefold(), (f"person {p['name']!r}", pid))
+                if whose != pid:
+                    raise StoreError(f"{a!r} is already the name of {what}")
+        for low, name in fresh.items():
+            if low in taken:
+                raise StoreError(f"{name!r} is already the name of {taken[low][0]}")
+        with self.con:
+            ids: dict[int | str, int] = {g: g for g in groups}
+            for low, name in fresh.items():
+                ids[low] = int(self.con.execute("INSERT INTO groups (name) VALUES (?)", (name,)).lastrowid)
+            for pid, words in aliases.items():
+                self.con.execute("UPDATE people SET aliases = ? WHERE id = ?", (",".join(words), pid))
+            for pid, mine in member.items():
+                self.con.execute("DELETE FROM members WHERE person = ?", (pid,))
+                self.con.executemany("INSERT INTO members (grp, person) VALUES (?, ?)", [(ids[g], pid) for g in mine])
+        return {"people": self.people(), "groups": self.groups()}
 
     def delete_group(self, group: int) -> None:
         with self.con:
