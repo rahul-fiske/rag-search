@@ -5,19 +5,27 @@ from __future__ import annotations
 import math
 import re
 import sys
+import unicodedata
 from collections import Counter
 
 import numpy as np
 
 from ..spec import BM25_B, BM25_K1, TOKENIZER_VERSION  # noqa: F401  (re-exported)
 
-_TOKEN_RE = re.compile(r"\w+(?:[.\-_/:]\w+)*", re.UNICODE)
+# A letter, digit or underscore, or a combining mark: the vowel signs of Devanagari and the other Indian scripts are marks, which
+# \w leaves out, so "मुंबई" was cut into "म" and "बई".
+_MARKS = "".join(chr(c) for c in range(0x300, 0x10000) if unicodedata.category(chr(c)) in ("Mn", "Mc"))
+_WORD = rf"[\w{_MARKS}]+"
+_TOKEN_RE = re.compile(rf"{_WORD}(?:[.\-_/:]{_WORD})*", re.UNICODE)
+_JOINERS = dict.fromkeys((0x200B, 0x200C, 0x200D, 0xFEFF))     # invisible: the same word is written with and without them
 _SPLIT_RE = re.compile(r"[.\-_/:]")
 
 
 def tokenize(text: str) -> list[str]:
     """Lower-cased word tokens.  Compound tokens ('svm-name', '9.16.1', 'a/b')
     are kept whole *and* split into their parts so both spellings match."""
+    if not text.isascii():                 # one spelling for "é" and "e" + accent (macOS file names have the second)
+        text = unicodedata.normalize("NFC", text).translate(_JOINERS)
     out: list[str] = []
     for m in _TOKEN_RE.finditer(text.lower()):
         tok = m.group(0)

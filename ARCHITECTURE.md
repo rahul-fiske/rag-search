@@ -344,7 +344,7 @@ Search (one query):
 | Stage | Name | Runs on | Once per | What it does | Settings it owns (`section.key`) |
 |---|---|---|---|---|---|
 | S1 | Access | CPU | query | which collections this client may search; an unknown name is refused like a typo | – |
-| S2 | Keyword | CPU | query | BM25 over the chunk text: exact terms, identifiers, versions; the pool size below applies to both retrievers | `search.retrieval_pool` |
+| S2 | Keyword | CPU | query | BM25 over the chunk text: exact terms, identifiers, versions, words of Indian scripts kept whole; a photograph or video is also found by its album (its folders) and the month in words, added when the index is loaded (`dates.about`), which the reranker reads too; the pool size below applies to both retrievers | `search.retrieval_pool` |
 | S3 | Vectors | GPU | query | cosine similarity of the query vector with every passage vector; the models are loaded when the search daemon starts | `search.prewarm` |
 | S3b | Picture vectors (optional) | GPU | query | the query through the picture model's text side ("a photo of ...") against every photograph's picture vector; no floor (the reranker keeps photographs out of document queries) | – |
 | S4 | Fuse | CPU | query | reciprocal rank fusion of the three lists (keyword, text vectors, picture vectors) into one pool; each list is one ranking over all the collections searched, so a collection with nothing to say gets no first places | `search.rrf_k`, `search.stages` |

@@ -31,6 +31,7 @@ from ..paths import (ALL_DIR, DEFAULT_TOP_K, EMB_FILE, NODES_FILE, PICTURES_FILE
 from ..publish import read_catalog
 from ..spec import (MAX_TOP_K, RRF_K, SNIPPET_CHARS, clamp_rerank_pool, clamp_retrieval_pool,
                     clamp_rrf_k, parse_stages, rerank_pool, retrieval_pool)
+from . import dates
 from .bm25 import BM25, idf_of, tokenize
 
 log = logging.getLogger("rag_search.search")
@@ -83,6 +84,42 @@ class IndexData:
             j += 1
         return "\n\n".join(texts)
 
+    @property
+    def taken(self) -> dict[str, "dates.Span"]:
+        """source path -> when it was taken (first day, last day), for the photographs and videos that have a date."""
+        self._media()
+        return self._taken                                      # type: ignore[attr-defined]
+
+    @property
+    def about(self) -> dict[int, str]:
+        """first passage of a photograph or video -> its album and month in words (``dates.about``)."""
+        self._media()
+        return self._about                                      # type: ignore[attr-defined]
+
+    def _media(self) -> None:
+        if getattr(self, "_about", None) is not None:
+            return
+        taken: dict[str, dates.Span] = {}
+        about: dict[int, str] = {}
+        seen: set[str] = set()
+        for i, n in enumerate(self.nodes):
+            m = n["metadata"]
+            src = m.get("src_path", "")
+            if not src or src in seen or not dates.is_media(m):
+                continue
+            seen.add(src)
+            span = dates.taken_of(n["text"], m)
+            if span:
+                taken[src] = span
+            if words := dates.about(m, span):
+                about[i] = words
+        self._taken, self._about = taken, about                 # type: ignore[attr-defined]
+
+    def rerank_text(self, i: int, photo: bool) -> str:
+        """What the reranker reads of the passage *i* (of the whole photograph, when it is one)."""
+        text = self.photo_text(i) if photo else self.nodes[i]["text"]
+        return text + "\n" + self.about[i] if i in self.about else text
+
 
 def _deep_size(obj: Any, seen: set[int] | None = None) -> int:
     """Bytes of a Python object and what it holds (strings, numbers, containers), each object once."""
@@ -120,7 +157,9 @@ def load_index(d: Path) -> IndexData:
     emb = np.load(d / EMB_FILE)
     if emb.shape[0] != len(nodes):
         raise RuntimeError(f"{d}: {len(nodes)} chunks but {emb.shape[0]} embeddings")
-    data = IndexData(nodes, emb, BM25([tokenize(n["text"]) for n in nodes]))
+    data = IndexData(nodes, emb, BM25([]))
+    # a photograph is also found by its album and the month in words: they are in its path and its Taken line, not in its text
+    data.bm25 = BM25([tokenize(n["text"] + "\n" + data.about[i] if i in data.about else n["text"]) for i, n in enumerate(nodes)])
     if (d / PICTURES_FILE).exists():
         rows = read_json(d / PICTURES_ROWS) or {}
         pics = np.load(d / PICTURES_FILE)
@@ -525,7 +564,7 @@ class SearchEngine:
                     if reranker is None:
                         self.load_models()
                         reranker = self.reranker
-                    texts = [gen.indexes[s["coll"]].photo_text(s["i"]) if s["photo"] else s["node"]["text"] for s in pool]
+                    texts = [gen.indexes[s["coll"]].rerank_text(s["i"], s["photo"]) for s in pool]
                     with self._infer:
                         if getattr(reranker, "sees_pictures", False):     # a photograph is judged by its picture too
                             scores = reranker.score(query, texts, images=[_picture_of(gen, s) for s in pool])
