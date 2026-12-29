@@ -165,7 +165,7 @@
       sv('text', { x: 80, y: 822, class: 's' }, 'Photographs left undescribed, or described by an older model or prompt, are described by the next runs (500 a run, each one publishes).'),
       // ---- videos ----
       band(846, 100),
-      dhead(80, 866, 'VIDEOS · known by their extension · 3.11, 3.7 · the header facts, never the frames or the sound' + kindNote('video', 'video', 'videos')),
+      dhead(80, 866, 'VIDEOS · known by their extension · 3.11, 3.7, 3.10 · the header facts and what three frames show, not the sound' + kindNote('video', 'video', 'videos')),
       dbox(80, 878, 340, 62, '3.11 · Video details', ['time + zone · GPS · camera · size · duration'], 'hl'), hwchip(378, 884, 'cpu'),
       E('M420,909 H444', null),
       dbox(448, 878, 340, 62, '3.7 · Locate', ['area · town · places within 100 m'], 'hl'), hwchip(746, 884, 'cpu'),

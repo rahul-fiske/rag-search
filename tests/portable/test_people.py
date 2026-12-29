@@ -596,11 +596,11 @@ class CoverageTests(PeopleCase):
         c = rep["collections"]["c"]
         self.assertEqual((c["files"], c["photographs"], c["videos"], c["documents"]), (4, 2, 1, 1))
         steps = c["steps"]
-        self.assertEqual((steps["described"]["done"], steps["described"]["expected"]), (1, 2))
+        self.assertEqual((steps["described"]["done"], steps["described"]["expected"]), (1, 3))      # the video too (3.10, from its frames)
         self.assertEqual((steps["faces"]["done"], steps["faces"]["expected"], steps["faces"]["stale"]), (1, 2, 0))
         self.assertEqual((steps["pictures"]["done"], steps["pictures"]["expected"], steps["pictures"]["stale"]), (1, 2, 1))
         self.assertEqual(steps["faces"]["examples"], ["c/s2"])
-        self.assertEqual(coverage.missing(rep), {"described": 1, "faces": 1, "pictures": 1, "details": 1})     # and the video has none
+        self.assertEqual(coverage.missing(rep), {"described": 2, "faces": 1, "pictures": 1, "details": 1})     # the video has neither
         with mock.patch.dict("os.environ", {"RAG_SEARCH_PICTURE_MODEL": "off"}), mock.patch.object(faces, "available", return_value="no models"):
             rep = coverage.report(self.paths)
         self.assertEqual(rep["total"]["steps"]["pictures"]["expected"], 0)           # a step that is off expects nothing

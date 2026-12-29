@@ -18,7 +18,7 @@ const CV = (function () {
     cached: ['cached', 'page result reused from the page cache'],
     photo: ['photo', 'a photograph: indexed from its details (time, GPS, place, faces), not read by the document reader (steps 3.6, 3.7)'],
     timeline: ['timeline', 'a Google Maps Timeline: one line per visit and journey, with the places around it (steps 3.8, 3.7)'],
-    video: ['video', 'a video: indexed from its details (time, GPS, place, camera, duration), not its frames or sound (steps 3.11, 3.7)'],
+    video: ['video', 'a video: indexed from its details (time, GPS, place, camera, duration) and what three of its frames show, not its sound (steps 3.11, 3.7, 3.10)'],
     unknown: ['unprofiled', 'not profiled (the profiling time limit was reached)'],
   };
   const LETTERS = { c: 'copy', o: 'office', d: 'digital', r: 'raster', i: 'image', e: 'embedded', f: 'fallback', k: 'cached', p: 'photo', t: 'timeline', v: 'video', '?': 'unknown' };

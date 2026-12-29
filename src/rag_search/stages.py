@@ -183,7 +183,8 @@ INDEXING: tuple[Stage, ...] = (
           "models (downloaded on request: `rag-search people setup`, the People tab) the step is left out",
           optional=True, constants=(("a face the finder must be this sure of", 0.8),)),
     Stage("3.10", "describe", "Describe", DOCUMENT, GPU,
-          "a photograph is described by a vision model, after 3.9 Faces and before 4 Chunk: a short description written into its "
+          "a photograph is described by a vision model, after 3.9 Faces and before 4 Chunk, and a video from up to three of its "
+          "frames (black ones and repeats left out): a short description written into its "
           "record, marked as machine-written, so it is chunked and embedded once, complete. "
           "One process holds the model (image files are converted one after another in the run's own process, after the "
           "documents; the model is released before the embedder loads). Cached by the photograph, the model and the prompt, so "
@@ -192,8 +193,8 @@ INDEXING: tuple[Stage, ...] = (
           settings=("models.describe", "models.describe_auto"), optional=True,
           constants=(("photographs of the test described without a false statement (8B)", "38 of 38"),)),
     Stage("3.11", "video", "Video details", DOCUMENT, CPU,
-          "a video (3.0 decided, by its extension) is indexed from a section of facts its file records, never from its frames or "
-          "its sound: when it was taken (the phone's own date with its offset, else the movie header's UTC time), the GPS position "
+          "a video (3.0 decided, by its extension) is indexed from a section of facts its file records (3.10 adds what its frames "
+          "show; its sound is not read): when it was taken (the phone's own date with its offset, else the movie header's UTC time), the GPS position "
           "(3.7 Locate gives it a place), camera, size and duration, read from the QuickTime / MP4 header atoms (an .avi: size and "
           "duration only). The video of a Live Photo (IMG_1234.MOV beside IMG_1234.HEIC) is left out by 1 Discover: its "
           "photograph is indexed",

@@ -3,9 +3,9 @@
 3.0 Sniff gives every file one of these routes, and every kind takes the same way through a run -- 2 Fingerprint, 3.0 Sniff,
 its own steps of 3 Convert, then 4 Chunk, 5 Embed, 6 Write, 7 Merge, 8 Publish.  Only its own steps differ: a document of
 pages goes lane by lane (3.1-3.5), a photograph is indexed from its details (3.6, 3.7, 3.9, 3.10), a video from its header
-(3.11, 3.7), a Google Maps Timeline as a day-by-day log (3.8, 3.7).  A kind is recorded in a conversion trace as a page
+(3.11, 3.7) and three of its frames (3.10), a Google Maps Timeline as a day-by-day log (3.8, 3.7).  A kind is recorded in a conversion trace as a page
 ``branch`` of its own (pages have the branches of their lanes instead); ``understanding.py`` names what was understood of it,
-the run view counts it as a track, and the dashboard draws one lane per kind.  A new kind (frames of a video, sound) is a new
+the run view counts it as a track, and the dashboard draws one lane per kind.  A new kind (sound) is a new
 entry here plus its steps in ``stages.py`` and its converter in ``core/indexer.py`` (``CONVERT``).
 """
 
@@ -30,8 +30,8 @@ KINDS: tuple[Kind, ...] = (
          "a document of pages: each page read down the lane it needs"),
     Kind("photograph", "photo", "photograph", "photographs", ("3.6", "3.7", "3.9", "3.10"),
          "a photograph: indexed from its details (3.6, 3.7), not read by the document reader"),
-    Kind("video", "video", "video", "videos", ("3.11", "3.7"),
-         "a video: indexed from its details (3.11, 3.7), not its frames or sound"),
+    Kind("video", "video", "video", "videos", ("3.11", "3.7", "3.10"),
+         "a video: indexed from its details (3.11, 3.7) and what three of its frames show (3.10), not its sound"),
     Kind("timeline", "timeline", "Timeline", "Timelines", ("3.8", "3.7"),
          "a Google Maps Timeline export: a day-by-day log written by 3.8, places by 3.7"),
 )

@@ -1,7 +1,7 @@
 """Coverage: what each indexed file has, step by step, against what it should have -- the check that nothing was left behind.
 
 Every step that works on a photograph after it was converted (3.9 Faces, 3.10 Describe, 5.2 Picture vectors, and the places 3.7
-gave its position -- and for a video its details, 3.11, and its places) keeps its own record, written when the step ran: the People store (``photos``), the describe cache, the
+gave its position -- and for a video its details, 3.11, its description and its places) keeps its own record, written when the step ran: the People store (``photos``), the describe cache, the
 picture vector's ``pictures.json``, the map stamp beside the Markdown.  Each step also decides for itself whether a photograph
 still needs it, so a step added later, or one whose check is wrong, leaves photographs behind without anything saying so.
 This puts the records side by side: for every collection, how many photographs there are and, per step, how many have it
@@ -103,6 +103,17 @@ def report(paths: Paths, collection: str = "") -> dict[str, Any]:
                             s["done"] += 1
                             s["stale"] += old
                         elif len(s["examples"]) < EXAMPLES:
+                            s["examples"].append(rel.as_posix())
+                if "described" not in notes:                        # 3.10, from its frames
+                    s, vsha = c["steps"]["described"], str(meta.get("src_sha256") or "")
+                    s["expected"] += 1
+                    if vsha in ok_desc or vsha in other_desc:
+                        s["done"] += 1
+                        s["stale"] += vsha in other_desc
+                    else:
+                        if vsha in bad_desc:
+                            s["gave_up"] = s.get("gave_up", 0) + 1
+                        if len(s["examples"]) < EXAMPLES:
                             s["examples"].append(rel.as_posix())
                 continue
             if branches == {"timeline"}:

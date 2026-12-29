@@ -1,7 +1,7 @@
 """3.11 Video details: what a video file says about itself, as a short section of its Markdown.
 
-A video is indexed like a photograph is, from facts its file records (QuickTime / MP4 atoms), never from its frames or its
-sound (yet)::
+A video is indexed like a photograph is, from facts its file records (QuickTime / MP4 atoms) and, when the describe model is
+here (3.10), from what is seen in up to three of its frames; never from its sound (yet)::
 
     ## Video details
 
@@ -12,6 +12,7 @@ sound (yet)::
     - Camera: Apple iPhone 13 Pro
     - Size: 1080 x 1920 pixels
     - Duration: 1 min 4 s
+    - Looks like (model-written): At 0:13: A dog runs along a beach. At 0:51: Two people throw a ball.
     - Reference data: geonames@2026-11-20, overture-divisions@2026-11-18.0
 
 The lines are the photograph's (``photo.lines``: the same labels, the same 3.7 Locate annotators), so ``rag_grep
@@ -23,7 +24,8 @@ duration from the decoder (OpenCV), and nothing else.
 A Live Photo's video (an iPhone ``IMG_1234.MOV`` beside ``IMG_1234.HEIC``) is not a video of its own: ``companion_of``
 names the picture it belongs to, and the scan leaves it out (``locations.scan_tree``).
 
-Only the atom headers are read (``mdat``, the frames, is skipped by seeking), so a 2 GB video costs a few reads.
+Only the atom headers are read for the facts (``mdat``, the frames, is skipped by seeking), so a 2 GB video costs a few reads;
+``frames`` seeks to its three places (about 0.2 s a video).
 """
 
 from __future__ import annotations
@@ -239,6 +241,64 @@ def _decoded(src: Path) -> dict[str, Any]:
     if frames > 0 and fps > 0:
         meta["duration"] = frames / fps
     return meta
+
+
+NO_DECODER = "reading frames needs OpenCV"
+FRAMES_AT = (0.2, 0.5, 0.8)          # where in the video the frames are taken (a share of its length): not its first or last
+_DARK, _FLAT = 20.0, 6.0             # a frame this dark (mean of 255) and this even (deviation) shows nothing
+_SAME = 12.0                         # two frames that differ less than this (mean of 255, at 32 x 32) show the same thing
+
+
+def frames(src: Path, out: Path, long_side: int) -> tuple[list[tuple[float, Path]], str]:
+    """Up to three frames of *src* as pictures in the folder *out*, at most *long_side* pixels: ``([(second, picture)], why
+    there is none)``.  A frame that is black, or shows what the one before it did, is left out."""
+    try:
+        import cv2
+    except ImportError:
+        return [], NO_DECODER
+    cap = cv2.VideoCapture(str(src))
+    got: list[tuple[float, Path]] = []
+    read, before = 0, None
+    try:
+        if not cap.isOpened():
+            return [], "no frame of the video could be read"
+        count, fps = cap.get(cv2.CAP_PROP_FRAME_COUNT), cap.get(cv2.CAP_PROP_FPS)
+        for share in FRAMES_AT:
+            at = int(max(count, 0) * share)
+            cap.set(cv2.CAP_PROP_POS_FRAMES, at)
+            ok, im = cap.read()
+            if not ok or im is None:
+                continue
+            read += 1
+            small = cv2.resize(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY), (32, 32), interpolation=cv2.INTER_AREA).astype("float32")
+            if small.mean() < _DARK and small.std() < _FLAT:
+                continue
+            if before is not None and abs(small - before).mean() < _SAME:
+                continue
+            before = small
+            h, w = im.shape[:2]
+            scale = min(1.0, long_side / max(h, w))
+            if scale < 1:
+                im = cv2.resize(im, (max(1, int(w * scale)), max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+            p = out / f"frame{len(got)}.png"
+            if cv2.imwrite(str(p), im):
+                got.append((at / fps if fps > 0 else 0.0, p))
+    except cv2.error as exc:
+        return [], f"the frames of the video could not be read ({str(exc)[:80]})"
+    finally:
+        cap.release()
+    return got, "" if got else "the frames of the video are black" if read else "no frame of the video could be read"
+
+
+def clock(seconds: float) -> str:
+    m, s = divmod(int(seconds), 60)
+    h, m = divmod(m, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def is_section(text: str) -> bool:
+    """Is this Markdown that of a video (its details and nothing else)?"""
+    return re.match(r"(?:<!-- page 1 -->\s*)?" + re.escape(HEADING) + r"\n", text) is not None
 
 
 def duration_text(seconds: float) -> str:

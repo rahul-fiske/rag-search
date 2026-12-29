@@ -28,6 +28,9 @@ the prompt version, so converting the photograph again (a full rebuild) puts the
 and a map refresh carries it over.  A photograph counts as one when its Markdown holds little text beyond the details
 section; an image file read as one page (a photographed page, a screenshot) keeps its text and is described as well.
 The face count is step 3.9 Faces (``faces.py``), before this step, and is not made here.
+
+A video is described in the same step from up to three of its frames (``video.frames``): one sentence per frame with its time,
+the tags of all of them and the largest number of people seen at once, kept in the same cache under the video's checksum.
 """
 
 from __future__ import annotations
@@ -44,8 +47,8 @@ from pathlib import Path
 from typing import Any
 
 from .. import machine, models
-from ..paths import NODES_FILE, Paths
-from . import photo
+from ..paths import NODES_FILE, VIDEO_EXTENSIONS, Paths
+from . import photo, video
 
 PROMPT_VERSION = "d1"
 PROMPT = (
@@ -65,6 +68,7 @@ LONG_SIDE = 1000                     # pixels: the model needs far less than 12 
 DROP_TAGS = {"indoor", "indoors", "outdoor", "outdoors", "inside", "winter", "summer", "spring", "autumn", "fall", "monsoon",
              "sunny", "cloudy", "rainy", "overcast", "dusk", "daytime", "day", "morning", "evening", "afternoon", "daylight"}
 MAX_TAGS = 10
+MAX_VIDEO_TAGS = 18                  # of all its frames together
 
 LOOKS = "Looks like (model-written):"
 THINGS = "Things seen (model-written):"
@@ -223,7 +227,10 @@ _SECTION_RE = photo._BLOCK_RE         # one definition of where the section ends
 
 
 def section_of(text: str) -> tuple[str, str]:
-    """(the Photo details section, the Markdown after it) of a document; ("", text) without one."""
+    """(the Photo details section, the Markdown after it) of a document; ("", text) without one.  A video's Markdown is its
+    section."""
+    if video.is_section(text):
+        return text, ""
     m = _SECTION_RE.search(text)
     if not m:
         return "", text
@@ -320,7 +327,8 @@ def status(paths: Paths, collection: str = "") -> dict[str, Any]:
             "pending": len(groups["pending"]), "unavailable": available()}
 
 
-PER_RUN = 500                        # photographs a run describes again at most (about 20 minutes with the 8B model)
+PER_RUN = 500                        # pictures a run describes again at most (about 20 minutes with the 8B model)
+PER_VIDEO = len(video.FRAMES_AT)     # what a video counts for in it: its frames
 _SHARED: Any = None                  # this process's reader of the describe model (tests put a stand-in here)
 _SHARED_MODEL = ""                   # and the model it was made for
 
@@ -425,15 +433,23 @@ def for_indexing(paths: Paths, src: Path, sha: str, *, retry: bool = False) -> t
             info["why"] = "the model could not describe this photograph before"
             return [], info
     t0 = time.perf_counter()
+    is_video = src.suffix.lower() in VIDEO_EXTENSIONS
     try:
-        reader.ensure_started()                      # short of memory: said before the picture is prepared for nothing
         with tempfile.TemporaryDirectory(prefix="rag-describe-", ignore_cleanup_errors=True) as tmp:
+            if is_video:
+                shots, why = video.frames(src, Path(tmp), LONG_SIDE)
+                if not shots:                        # whichever model is asked: remembered for the chosen one, so it is not tried again
+                    if why != video.NO_DECODER:
+                        remember_failure(paths, sha, current_id(), why)
+                    info["why"] = why
+                    return [], info
+            reader.ensure_started()                  # short of memory: said before the picture is prepared for nothing
             try:
-                image = render(src, Path(tmp) / "p.png")
+                image = None if is_video else render(src, Path(tmp) / "p.png")
             except Exception as exc:  # noqa: BLE001 - a picture that cannot be rendered has no description
                 info["why"] = f"the picture could not be rendered ({type(exc).__name__})"
                 return [], info
-            rec = describe_image(reader, image)
+            rec = describe_frames(reader, shots) if is_video else describe_image(reader, image)
         if rec["description"]:
             remember(paths, sha, made_by, rec)
             forget_failure(paths, sha, made_by)
@@ -465,3 +481,17 @@ def describe_image(reader: Any, image: Path) -> dict[str, Any]:
     reader.ensure_started()
     res = reader.worker.read(image, PROMPT, timeout=vlm.page_timeout(), max_tokens=MAX_TOKENS)
     return parse(res.get("md", ""))
+
+
+def describe_frames(reader: Any, shots: list[tuple[float, Path]]) -> dict[str, Any]:
+    """One record for a video from its frames: what each shows, with its time."""
+    recs = [(at, rec) for at, p in shots if (rec := describe_image(reader, p))["description"]]
+    said: list[str] = []
+    for at, rec in recs:
+        text = rec["description"]
+        if any(text.lower() == other["description"].lower() for a, other in recs if a < at):
+            continue
+        said.append(f"At {video.clock(at)}: {text[0].upper()}{text[1:]}" + ("" if text[-1] in ".!?" else "."))
+    counts = [rec["people"] for _at, rec in recs if rec["people"] is not None]
+    return {"description": " ".join(said), "tags": list(dict.fromkeys(t for _at, rec in recs for t in rec["tags"]))[:MAX_VIDEO_TAGS],
+            "people": max(counts) if counts else None}

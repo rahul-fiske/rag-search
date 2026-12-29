@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from rag_search import locations, reference
-from rag_search.core import indexer, understanding, video
+from rag_search.core import describe, indexer, understanding, video
 from rag_search.core.conversion import runview
 from tests.helpers import FakeEmbedder, TempHome
 from tests.portable.test_photo import fake_fetch, jpeg
@@ -152,6 +152,134 @@ class IndexedVideoTests(TempHome):
         runview._feed(st, json.dumps({"ts": 1.0, "event": "doc", **docs[0]}))
         self.assertEqual(st["steps"]["sniff"]["routes"], {"unchanged": 1})
         self.assertEqual(st["unchanged_done"], 1)
+
+
+def film(path: Path, shades: list[int], per: int = 10) -> Path:
+    """A real little video (needs OpenCV): *per* frames of each shade, with a pattern on the ones that are not black."""
+    import cv2
+    import numpy as np
+
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 10, (320, 240))
+    for shade in shades:
+        im = np.full((240, 320, 3), shade, np.uint8)
+        for _ in range(per):
+            out.write(im)
+    out.release()
+    return path
+
+
+class FrameTests(TempHome):
+    def setUp(self):
+        super().setUp()
+        try:
+            import cv2  # noqa: F401
+        except ImportError:
+            self.skipTest("needs OpenCV")
+
+    def test_three_frames_with_their_times_at_most_the_asked_size(self):
+        got, why = video.frames(film(self.tmp / "a.mp4", [60, 140, 220]), self.tmp, 160)
+        self.assertEqual(([round(at, 1) for at, _p in got], why), ([0.6, 1.5, 2.4], ""))
+        from PIL import Image
+        with Image.open(got[0][1]) as im:
+            self.assertEqual(im.size, (160, 120))
+
+    def test_black_frames_and_repeats_are_left_out(self):
+        got, _why = video.frames(film(self.tmp / "b.mp4", [0, 140, 140]), self.tmp, 160)
+        self.assertEqual([round(at, 1) for at, _p in got], [1.5])
+        self.assertEqual(video.frames(film(self.tmp / "c.mp4", [0]), self.tmp, 160), ([], "the frames of the video are black"))
+
+    def test_a_file_without_frames_says_so(self):
+        got, why = video.frames(quicktime(self.tmp / "d.mov"), self.tmp, 160)
+        self.assertEqual((got, why), ([], "no frame of the video could be read"))
+
+
+class DescribedVideoTests(TempHome):
+    """3.10 for a video: a sentence per frame, in its details; an unchanged one is caught up; a black one is not tried again."""
+
+    def setUp(self):
+        super().setUp()
+        self.use_fake_backends()
+        from tests.portable.test_describe import StandIn
+        self.model = StandIn()
+        (self.sdir / "clips").mkdir()
+        quicktime(self.sdir / "clips" / "IMG_11.MOV", keys=IPHONE)
+        self.shots = 2
+
+        def frames(src, out, long_side):
+            got = []
+            for i in range(self.shots):
+                p = Path(out) / f"{i}.png"
+                p.write_bytes(b"x")
+                got.append((13.0 + 60 * i, p))
+            return got, "" if got else "the frames of the video are black"
+        for patch in (mock.patch.object(video, "frames", side_effect=frames),):
+            self.frames = patch.start()
+            self.addCleanup(patch.stop)
+        self.addCleanup(setattr, describe, "_SHARED", None)
+
+    def index(self, ready=True, jobs=1, **kw):
+        describe._SHARED = self.model
+        found, unsup = locations.scan_tree(self.sdir, indexer.exclude_dirs(self.paths))
+        with mock.patch.object(describe, "inline_ready", return_value="" if ready else "off"):
+            return indexer.run_index(self.paths, found, self.roots(), unsupported=unsup, jobs=jobs, embedder=FakeEmbedder(),
+                                     progress=lambda e: None, **kw)
+
+    def text(self, name="IMG_11"):
+        return next(self.paths.markup.rglob(name + ".md")).read_text(encoding="utf-8")
+
+    def test_a_new_video_is_described_from_its_frames_and_searchable(self):
+        replies = iter(["Description: a dog runs on a beach\nTags: dog, beach\nPeople: 0",
+                        "Description: Two people throw a ball.\nTags: beach, ball\nPeople: 2"])
+        self.model.read = lambda *a, **k: {"md": next(replies)}
+        self.assertEqual(self.index()["describe"]["made"], 1)
+        text = self.text()
+        self.assertIn("- Looks like (model-written): At 0:13: A dog runs on a beach. At 1:13: Two people throw a ball.\n", text)
+        self.assertIn("- Things seen (model-written): dog, beach, ball\n", text)
+        self.assertIn("- People in the picture (model count): 2\n", text)
+        self.assertIn("- Duration:", text)
+        nodes = json.loads(next(self.paths.index.rglob("IMG_11/nodes.json")).read_text())["nodes"]
+        self.assertTrue(any("throw a ball" in n["text"] for n in nodes))
+
+    def test_a_video_indexed_before_is_caught_up_once(self):
+        self.index(ready=False)
+        self.assertNotIn("Looks like", self.text())
+        self.assertEqual(self.index()["describe"]["made"], 1)
+        self.assertEqual(self.text().count("Described by:"), 1)
+        asked = self.model.calls
+        s = self.index()
+        self.assertEqual((s["skipped_fresh"], s["indexed"], self.model.calls), (1, 0, asked))
+        from rag_search.core import coverage
+        step = coverage.report(self.paths)["total"]["steps"]["described"]
+        self.assertEqual((step["done"], step["expected"]), (1, 1))
+        self.index(rebuild=True, force_md=True)                      # from the cache
+        self.assertEqual(self.model.calls, asked)
+        self.assertIn("Looks like", self.text())
+
+    def test_a_black_video_is_indexed_and_not_tried_again(self):
+        self.shots = 0
+        s = self.index()
+        self.assertEqual((s["indexed"], s["describe"]["made"], self.model.calls), (1, 0, 0))
+        self.assertIn("- Duration:", self.text())
+        s = self.index()
+        self.assertEqual((s["skipped_fresh"], s["describe"]["deferred"], self.frames.call_count), (1, 0, 1))
+
+    def test_a_video_counts_for_its_frames_in_the_quota(self):
+        quicktime(self.sdir / "clips" / "IMG_12.MOV", keys=IPHONE, seconds=9)
+        quicktime(self.sdir / "clips" / "IMG_13.MOV", keys=IPHONE, seconds=10)
+        self.index(ready=False)
+        self.assertEqual(self.index(describe_limit=4)["describe"], {"made": 2, "deferred": 1})
+        self.assertEqual(self.index(describe_limit=4)["describe"], {"made": 1, "deferred": 0})
+
+    def test_with_a_pool_the_videos_are_described_in_this_process(self):
+        quicktime(self.sdir / "clips" / "IMG_12.MOV", keys=IPHONE, seconds=9)
+        jpeg(self.sdir / "clips" / "P_1.jpg")
+        (self.sdir / "clips" / "a.txt").write_text("a plain text about nothing much", encoding="utf-8")
+        s = self.index(jobs=2)
+        self.assertEqual((s["indexed"], len(s["errors"])), (4, 0))
+        self.assertIn("Looks like", self.text())
+        self.assertIn("Looks like", self.text("IMG_12"))
+        task = {"src": "a.mov", "route": "video"}
+        self.assertEqual(indexer.by_kind([task]), ([task], []))      # nothing to describe with: the pool takes it
 
 
 class SummaryTests(TempHome):

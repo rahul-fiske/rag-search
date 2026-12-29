@@ -326,7 +326,7 @@ def dossier(paths: Paths, collection: str, rel: str) -> dict[str, Any]:
     if kind == "photo":
         ledger += _photo_rows(paths, out, idx, md, text, sha, facts, geo is not None)
     elif kind == "video":
-        ledger += _geo_row(paths, md, text, geo is not None)
+        ledger += _geo_row(paths, md, text, geo is not None) + _describe_row(paths, out, sha)
     if kind:
         n = meta.get("nodes")
         serving = ""
@@ -371,18 +371,9 @@ def _geo_row(paths: Paths, md: Path, text: str, has_geo: bool) -> list[dict[str,
     return [_row("locate", "area, town and places around", refs, _mtime(stamp), maps.is_current(md, text, maps.map_state(paths)))]
 
 
-def _photo_rows(paths: Paths, out: dict[str, Any], idx: Path, md: Path, text: str, sha: str, facts: list[dict[str, str]],
-                has_geo: bool) -> list[dict[str, Any]]:
-    rows = _geo_row(paths, md, text, has_geo)
-    # faces
-    found = people.faces_of_photo(paths, sha)
-    out["faces"] = found["faces"] if found else []
-    if found:
-        rows.append(_row("faces", f"{found['found']} found", found["detector"], found["at"], found["detector"].startswith(faces.DETECTOR)))
-    else:
-        reason = faces.available(paths)
-        rows.append(_row("faces", reason or "not looked at yet", state="missing" if not reason else "n/a"))
-    # describe
+def _describe_row(paths: Paths, out: dict[str, Any], sha: str) -> list[dict[str, Any]]:
+    """3.10 Describe, of a photograph or a video."""
+    rows: list[dict[str, Any]] = []
     descs, bad = _described(paths, sha)
     out["descriptions"] = descs
     cur = next((d for d in descs if d["current"]), None) or (descs[0] if descs else None)
@@ -394,6 +385,21 @@ def _photo_rows(paths: Paths, out: dict[str, Any], idx: Path, md: Path, text: st
                          "not tried again by the automatic step", "failed"))
     else:
         rows.append(_row("describe", "not described", state="missing"))
+    return rows
+
+
+def _photo_rows(paths: Paths, out: dict[str, Any], idx: Path, md: Path, text: str, sha: str, facts: list[dict[str, str]],
+                has_geo: bool) -> list[dict[str, Any]]:
+    rows = _geo_row(paths, md, text, has_geo)
+    # faces
+    found = people.faces_of_photo(paths, sha)
+    out["faces"] = found["faces"] if found else []
+    if found:
+        rows.append(_row("faces", f"{found['found']} found", found["detector"], found["at"], found["detector"].startswith(faces.DETECTOR)))
+    else:
+        reason = faces.available(paths)
+        rows.append(_row("faces", reason or "not looked at yet", state="missing" if not reason else "n/a"))
+    rows += _describe_row(paths, out, sha)
     # picture vector
     pj = read_json(idx / pictures.META)
     sel = pictures.selected()

@@ -18,7 +18,7 @@ const STAGE_KEYS = {
 const KINDS = {
   pages: ['', 'document', 'documents', '3.1 3.2 3.3 3.4 3.5'],
   photograph: ['photo', 'photograph', 'photographs', '3.6 3.7 3.9 3.10'],
-  video: ['video', 'video', 'videos', '3.11 3.7'],
+  video: ['video', 'video', 'videos', '3.11 3.7 3.10'],
   timeline: ['timeline', 'Timeline', 'Timelines', '3.8 3.7'],
 };
 

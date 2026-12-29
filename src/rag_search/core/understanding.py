@@ -35,9 +35,10 @@ _PHOTO_FACTS = (("time", "- Taken:"), ("position", "- Position:"), ("place", ("-
 # position in a field has no place within 100 m)
 PHOTO_EXPECTED = ("time", "position", "place", "description")
 # a video: label in its Video details section -> fact; what a complete one has (an .avi or a messaging app's .mp4 records
-# no time or place: it is partial, and says so)
+# no time or place: it is partial, and says so; "description" is reported but not expected: a black video has none)
 _VIDEO_FACTS = (("time", "- Taken:"), ("position", "- Position:"), ("place", ("- Area:", "- Town:")),
-                ("nearby", "- Nearby:"), ("camera", "- Camera:"), ("duration", f"- {video.DURATION}"))
+                ("nearby", "- Nearby:"), ("camera", "- Camera:"), ("duration", f"- {video.DURATION}"),
+                ("description", f"- {describe.LOOKS}"))
 VIDEO_EXPECTED = ("time", "position", "place")
 _TIMELINE_HEAD = re.compile(r"(\d+) visits and (\d+) journeys")
 

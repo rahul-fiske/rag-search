@@ -563,7 +563,7 @@ def _fills_description(task: dict[str, Any], kind: str, md_path: Path, sha: str,
     """An unchanged photograph is converted again when its description is missing, or written by another model or prompt,
     and can be made now: "description" is one of its facts like any other, and a later run fills it in (unless the model
     failed on this photograph before)."""
-    if kind != "image" or not task.get("describe_ready") or task["rebuild"] or task["force_md"]:
+    if kind not in ("image", "video") or not task.get("describe_ready") or task["rebuild"] or task["force_md"]:
         return False
     try:
         text = md_path.read_text(encoding="utf-8", errors="replace")
@@ -571,7 +571,7 @@ def _fills_description(task: dict[str, Any], kind: str, md_path: Path, sha: str,
         return False
     made_by = describe.current_id()
     if (describe.described_by(describe.section_of(text)[0]) in (task.get("describe_ok") or [made_by])
-            or not _is_photo_doc(idx_dir, text)):
+            or (kind == "image" and not _is_photo_doc(idx_dir, text))):
         return False                       # described by the current model and prompt (another one's is done again)
     return bool(task.get("describe_retry")) or sha not in describe.failures(get_paths(), made_by)
 
@@ -767,22 +767,27 @@ def _step_faces(d: _Doc) -> None:
 
 
 def _step_describe(d: _Doc) -> None:
-    """3.10 Describe: after Faces, before Chunk (from the cache, or the model this process holds)."""
-    if not (d.photograph or d.picture):
+    """3.10 Describe: after Faces, before Chunk (from the cache, or the model this process holds); a video from its frames."""
+    is_video = bool(d.route == "video" and d.video_section.strip())
+    if not (d.photograph or d.picture or is_video):
         return
     t_de = time.perf_counter()
     extra, dinfo = describe.for_indexing(get_paths(), d.src, d.sha, retry=bool(d.task.get("describe_retry")))
     if not extra and d.md_path.exists():       # none made now: an earlier one (another model's) is better than none
         with contextlib.suppress(OSError):
             extra = describe.lines_in(describe.section_of(d.md_path.read_text(encoding="utf-8", errors="replace"))[0])
-    d.photo_section = photo.insert_extra(d.photo_section, extra)
+    if is_video:
+        d.video_section = photo.insert_extra(d.video_section, extra)
+    else:
+        d.photo_section = photo.insert_extra(d.photo_section, extra)
     if d.photo_section.strip() and not d.photo_section.lstrip().startswith(photo.HEADING):
         d.photo_section = photo.headed(d.photo_section, d.src, (d.seen or "") if d.photograph else "")   # no camera data: what 3.9 and 3.10 found
     d.described = dinfo["described"]
     stage_event(d.slog, d.rel_name, "describe", "done", seconds=round(time.perf_counter() - t_de, 2),
                 source=dinfo["described"] or "none", why=dinfo["why"], model_s=dinfo["seconds"])
-    if d.photograph and not dinfo["described"] and dinfo["why"]:      # a page's note is about how it was read
-        d.note = f"description missing ({dinfo['why'][:120]}): a later run fills it in"
+    if (d.photograph or is_video) and not dinfo["described"] and dinfo["why"]:      # a page's note is about how it was read
+        lasting = is_video and d.sha in describe.failures(get_paths(), describe.current_id())
+        d.note = f"description missing ({dinfo['why'][:120]})" + ("" if lasting else ": a later run fills it in")
 
 
 def _write_details(d: _Doc, section: str, how: str, empty: str, note: str) -> None:
@@ -867,7 +872,7 @@ def _write_pages(d: _Doc) -> None:
 CONVERT: dict[str, tuple[tuple[Callable[[_Doc], None], ...], Callable[[_Doc], None]]] = {
     "pages": ((_step_profile, _step_photo_details), _write_pages),
     "photograph": ((_step_photo_details, _step_faces, _step_describe), _write_photograph),
-    "video": ((_step_video_details,), _write_video),
+    "video": ((_step_video_details, _step_describe), _write_video),
     "timeline": ((_step_timeline,), _write_pages),
 }
 
@@ -896,6 +901,23 @@ def photo_facts(text: str) -> dict[str, Any]:
             "faces": int(m.group(1)) if m else 0}
 
 
+def _is_video(meta: dict[str, Any]) -> bool:
+    return set((meta.get("conversion") or {}).get("branches") or {}) == {"video"}
+
+
+def _describe_later(task: dict[str, Any], ctx: dict[str, Any], facts: dict[str, Any], sha: str, cost: int = 1) -> bool | None:
+    """Does an unchanged photograph or video lack a description this run can make?  True: make it now (it takes *cost* of the
+    run's quota); None: the next run does; False: nothing is missing."""
+    if (not task.get("describe_ready") or facts.get("described_by") in (task.get("describe_ok") or [ctx.get("describe_id")])
+            or sha in ctx.get("describe_failed", ())):
+        return False
+    if ctx.get("describe_quota", 0) > 0:           # its description can be made now (a run makes PER_RUN at most)
+        ctx["describe_quota"] -= cost
+        return True
+    ctx["describe_deferred"] = ctx.get("describe_deferred", 0) + 1     # the next run takes it
+    return None
+
+
 def _stat_key(st: os.stat_result) -> list[int]:
     """The file's size and modification time: when both are what they were at the last run, its content is taken as
     unchanged without reading it (sources rarely change; a forced run or a rebuild reads every file again)."""
@@ -916,7 +938,7 @@ def _remember_unchanged(idx_dir: Path, src: Path, st: os.stat_result | None, md_
         want["src_stat"] = _stat_key(st)
     if understood is not None:
         want["understood"] = understood
-    if photo.is_picture(meta):
+    if photo.is_picture(meta) or _is_video(meta):
         with contextlib.suppress(OSError):
             want["photo_facts"] = photo_facts(md_path.read_text(encoding="utf-8", errors="replace"))
     if any(meta.get(k) != v for k, v in want.items()):
@@ -958,12 +980,8 @@ def quick_skip(task: dict[str, Any], roots: SourceRoots, ctx: dict[str, Any]) ->
         facts = meta.get("photo_facts")
         if not isinstance(facts, dict):
             return None
-        if (task.get("describe_ready") and facts.get("described_by") not in (task.get("describe_ok") or [ctx.get("describe_id")])
-                and sha not in ctx.get("describe_failed", ())):
-            if ctx.get("describe_quota", 0) > 0:   # its description can be made now (a run makes PER_RUN at most)
-                ctx["describe_quota"] -= 1
-                return None
-            ctx["describe_deferred"] = ctx.get("describe_deferred", 0) + 1     # the next run takes it
+        if _describe_later(task, ctx, facts, sha):
+            return None
         if task.get("faces_ready"):
             n = (ctx.get("faces") or {}).get(sha)
             if n is None or n != int(facts.get("faces") or 0):
@@ -971,6 +989,8 @@ def quick_skip(task: dict[str, Any], roots: SourceRoots, ctx: dict[str, Any]) ->
         model = task.get("picture_model") or ""
         if model and not pictures.is_current(idx_dir, sha, model):
             res["picture"] = True                  # 5.2 makes its vector; nothing else is done again
+    elif _is_video(meta) and _describe_later(task, ctx, meta.get("photo_facts") or {}, sha, describe.PER_VIDEO):
+        return None
     return res
 
 
@@ -1259,7 +1279,7 @@ def _prepare_document(task: dict[str, Any]) -> dict[str, Any]:
         keep: dict[str, Any] = {"understood": understood}       # what the next run needs to skip it quickly
         if st_before is not None:
             keep["src_stat"] = _stat_key(st_before)
-        if set((conversion or {}).get("branches") or {}) == {"photo"} or d.picture:
+        if set((conversion or {}).get("branches") or {}) in ({"photo"}, {"video"}) or d.picture:
             keep["photo_facts"] = photo_facts(text)
         return {"status": "prepared", "src": str(src), "idx_dir": str(idx_dir), "sha": sha, "keep": keep,
                 **({"described": described} if described else {}),
@@ -1860,13 +1880,14 @@ def _sniff_all(tasks: list[dict[str, Any]], workers: int, progress: Callable[[in
 
 def by_kind(tasks: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """``(pool, main)``: the files for the conversion pool, and those for this process, which holds the vision models --
-    photographs (3.10 Describe) and pictures of pages (bound to the same GPU).  Decided by the kind 3.0 Sniff found, not by
+    photographs and, when they can be described, videos (3.10 Describe) and pictures of pages (bound to the same GPU).  Decided by the kind 3.0 Sniff found, not by
     the extension; a file that was not sniffed (or will not be converted) goes by its format."""
     main, pool = [], []
     for t in tasks:
         route = t.get("route")
         image = Path(t["src"]).suffix.lower() in IMAGE_EXTENSIONS
-        (main if route == "photograph" or (image and route != "") else pool).append(t)
+        film = route == "video" and bool(t.get("describe_ready"))
+        (main if route == "photograph" or film or (image and route != "") else pool).append(t)
     return pool, main
 
 
@@ -2225,13 +2246,18 @@ def run_index(
             # slow text check of thousands of photographs (Apple Vision, ~0.8 s each) before it converts anything.
             sniffable = [t for t in left if jobs > 1 and (Path(t["src"]).suffix.lower() in IMAGE_EXTENSIONS
                                                           or Path(t["src"]).suffix.lower() == ".json")]
-            sniff_set = {t["src"] for t in sniffable}
+            # a video that can be described is converted in this process too, after the photographs; else in the pool
+            films = [t for t in left if jobs > 1 and t.get("describe_ready")
+                     and Path(t["src"]).suffix.lower() in VIDEO_EXTENSIONS]
+            for t in films:
+                t["route"] = "video"
+            sniff_set = {t["src"] for t in sniffable + films}
             first = [t for t in left if t["src"] not in sniff_set]
             for t in first:
                 if jobs > 1:               # known from the extension: a video, else a document of pages
                     t["route"] = "video" if Path(t["src"]).suffix.lower() in VIDEO_EXTENSIONS else "pages"
             early = threading.Thread(target=_pool_part, args=(first,), name="rag-pool", daemon=True) \
-                if sniffable and first else None
+                if (sniffable or films) and first else None
             if early is not None:
                 early.start()
             def _announce_kinds() -> None:
@@ -2241,7 +2267,7 @@ def run_index(
                     planned[key] = planned.get(key, 0) + 1
                 _sink({"phase_event": {"phase": "convert", "status": "kinds", "kinds": planned}})
 
-            if not sniffable:
+            if not sniffable and not films:
                 _announce_kinds()
                 _pool_part(first)
             else:
@@ -2260,13 +2286,14 @@ def run_index(
 
                 def _sort_all() -> None:
                     try:
-                        _sniff_all(sniffable, max(1, min(SNIFF_WORKERS, machine.physical_cores() // 2)),
-                                   lambda n, of: emit({"phase": "convert", "done": done, "total": total,
-                                                       "message": f"3.0 Sniff: {n} of {of} images sorted by kind"}),
-                                   _route)
+                        if sniffable:
+                            _sniff_all(sniffable, max(1, min(SNIFF_WORKERS, machine.physical_cores() // 2)),
+                                       lambda n, of: emit({"phase": "convert", "done": done, "total": total,
+                                                           "message": f"3.0 Sniff: {n} of {of} images sorted by kind"}),
+                                       _route)
                     except Exception as exc:  # noqa: BLE001 - the files not sorted are sniffed by their conversion
                         log.warning("3.0 Sniff ended early (%s): the files not sorted are sniffed when converted", exc)
-                    for t in sniffable:                # a file whose sniff failed (or was not reported) goes by its format
+                    for t in sniffable + films:        # a file whose sniff failed (or was not reported) goes by its format
                         _route(t)
                     _announce_kinds()
                     ready.put(None)

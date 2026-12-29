@@ -330,8 +330,8 @@ the document reader for every other scan and image; a page a cheaper lane doubts
 | 3.7 | Locate (optional) | CPU | document | for every position: the Overture area, the GeoNames town and the Overture places within 100 m, from the map data that is installed (nothing is downloaded here) | – |
 | 3.8 | Timeline (optional) | CPU | document | a Google Maps Timeline `.json` (recognised by its content) becomes a day-by-day log of visits and journeys with `geo:` positions and Google place IDs as they are | – |
 | 3.9 | Faces (optional) | CPU | document | a photograph's faces are found (YuNet) and fingerprinted (SFace) after 3.7 and kept in the People store (5.3c), never in the Markdown or the index; the count is a line of its details. A photograph indexed before is looked at without being converted or embedded again, so the first run after the face models are downloaded catches up everything; without the models the step is left out | – |
-| 3.10 | Describe (optional) | GPU | document | a photograph (3.0 decided) is described by a vision model after 3.9 and before 4 Chunk: a short description written into its record, marked as machine-written, so it is chunked and embedded once, complete. One process holds the model (photographs are converted one after another in the run's own process, after the documents of pages); cached by photograph, model and prompt. When memory is short or the model is missing the description is a missing fact, like a missing position: the photograph is indexed with what it has, and a later run that can describe it converts it again | `models.describe`, `models.describe_auto` |
-| 3.11 | Video details (optional) | CPU | document | a video (3.0 decided, by its extension) is indexed from a section of facts its file records, never from its frames or its sound: the time (the phone's own date with its offset, else the movie header's UTC time), the GPS position (3.7 gives it a place), camera, size and duration, from the QuickTime / MP4 header atoms (an `.avi`: size and duration from OpenCV). Always written again when a video is converted (about a millisecond) | – |
+| 3.10 | Describe (optional) | GPU | document | a photograph (3.0 decided) is described by a vision model after 3.9 and before 4 Chunk, a video from up to three of its frames: a short description written into its record, marked as machine-written, so it is chunked and embedded once, complete. One process holds the model (photographs are converted one after another in the run's own process, after the documents of pages); cached by photograph, model and prompt. When memory is short or the model is missing the description is a missing fact, like a missing position: the photograph is indexed with what it has, and a later run that can describe it converts it again | `models.describe`, `models.describe_auto` |
+| 3.11 | Video details (optional) | CPU | document | a video (3.0 decided, by its extension) is indexed from a section of facts its file records (3.10 adds what its frames show; its sound is not read): the time (the phone's own date with its offset, else the movie header's UTC time), the GPS position (3.7 gives it a place), camera, size and duration, from the QuickTime / MP4 header atoms (an `.avi`: size and duration from OpenCV). Always written again when a video is converted (about a millisecond) | – |
 | 4 | Chunk | CPU | document | split the Markdown into passages that never cross a page; tables and code stay whole where they fit | `indexer.chunk_size`, `indexer.chunk_overlap` |
 | 5 | Embed | GPU | run | turn every new passage into a vector; the model is loaded once per run, after all documents are converted | `models.embedding`, `models.embed_batch`, `models.max_seq`, `models.dtype`, `models.device` |
 | 5.2 | Picture vectors (optional) | GPU | run | one vector per photograph from its pixels (SigLIP 2), after the text vectors, with the picture model loaded once; `pictures.npy` with a key of its own (`pictures.json`: model and checksum), so a new picture model embeds only the photographs again and a photograph indexed before picture vectors existed is caught up without being converted or embedded again. Nothing is downloaded by a run: without the model the step is left out (5.3d) | `models.picture` |
@@ -358,7 +358,7 @@ and the track of the run view: `pages`, `photograph`, `video`, `timeline`), the 
 `CONVERT` lists each kind's steps and how its Markdown is written (`convert_by_kind`, on one record of the document, `_Doc`); the
 trace, `understanding.py`, the run view, `/api/pipeline` (`kinds`) and the browser (`pipeline.js`, `KINDS`) read the registry, and
 `tests/test_stages.py` checks that every kind has a converter, that its steps exist and that the browser's copy is equal. A new kind
-(frames of a video, sound) is an entry there, its steps in `stages.py` and its converter.
+(sound) is an entry there, its steps in `stages.py` and its converter.
 
 **Settings really in effect (`effective.py`).** `config.json` holds the defaults; an environment variable the
 daemon was started with wins over it (`settings_env`: an actual environment variable is never overwritten, 0 /
@@ -1287,8 +1287,12 @@ standing as BM25 and the text vectors.
 
 * **What a video contributes**: the facts its file records, as a `## Video details` section with the photograph's labels
   (`Taken:`, `Position:` with `geo:`, the 3.7 lines, `Camera:`, `Size:`) and `Duration:`, so a date grep or a place
-  search finds videos and photographs alike. Its frames and its sound are not read (yet): no description, faces, picture
-  vector or transcript.
+  search finds videos and photographs alike. Its sound is not read (yet), and its frames get no faces or picture vector.
+* **What its frames show** (3.10): `video.frames` takes the frames at 20, 50 and 80 percent of its length (about 0.2 s), leaves out
+  a black one and one that shows what the one before did, and the describe model writes a sentence for each: one `Looks like
+  (model-written):` line with the times (`At 0:51: ...`), the tags of all, the largest count of people. Cache, fallback model,
+  catch-up and quota are the photographs' (a video counts for three of `PER_RUN`); a video of black frames is remembered and not
+  tried again. In a trial on 20 videos 18 got a useful description, the other 2 were black; about 7 s a video with the 8B model.
 * **Where the facts come from**: the QuickTime / MP4 header atoms, read by seeking past the frames (`mdat`): Apple's
   `keys`/`ilst` metadata (`com.apple.quicktime.creationdate` with the offset, `location.ISO6709`, `make`, `model`), the
   `udta` items other phones write (`©day`, `©xyz`, `©mak`, `©mod`), the movie header (duration, and its creation time, UTC
