@@ -43,4 +43,5 @@ checks that they are.
 Anything that needs a vision model or Apple Vision (`tests/machine/` on the Mac): the document reader on scans
 and photographs, Apple Vision as the last reader, and cell repair with a second reader. Without them scans and
 images go through docling's OCR (tesseract on Linux), which is why `scan.pdf` is a `fallback` page here and a
-`raster` page on the Mac.
+`raster` page on the Mac. An image file with only a few words is a photograph (`p1`) on every machine: those words
+are kept in its details, and the document reader is not asked.

@@ -212,6 +212,7 @@ class BehaviourTests(TempHome):
         os.environ["RAG_SEARCH_OCR"] = "off"
         with mock.patch.dict(os.environ):
             os.environ.pop("RAG_SEARCH_LAYER_FILL", None)          # the test helpers switch the text-layer fill off for every test
+            os.environ.pop("RAG_SEARCH_VLM_FREE_GB", None)         # ... and fix the memory that is free
             self.assertEqual(IndexerDaemon(self.paths).ping_info()["env_overrides"], {"RAG_SEARCH_OCR": "off"})
 
 

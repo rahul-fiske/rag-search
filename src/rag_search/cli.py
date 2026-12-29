@@ -1229,7 +1229,7 @@ def _cmd_coverage(a: argparse.Namespace) -> int:
 
 
 def _cmd_photos(a: argparse.Namespace) -> int:
-    from . import model_tasks, models
+    from . import models
     from .core import describe
 
     p = get_paths()

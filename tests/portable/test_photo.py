@@ -217,6 +217,34 @@ class IndexedPhotographTests(IndexedPhotoTests):
         self.assertIn("Text in the picture: EXIT 4", text)
         self.assertNotIn("illegible", text)
 
+    def test_the_few_words_of_a_picture_with_nothing_else_are_kept(self):
+        """No camera data, no face models, no description model (an Intel Mac, Linux): the words read from it are what there is."""
+        from PIL import Image
+
+        (self.sdir / "c").mkdir()
+        Image.new("RGB", (64, 48), "white").save(self.sdir / "c" / "note.png")
+        Image.new("RGB", (64, 48), "grey").save(self.sdir / "c" / "wall.png")
+        with mock.patch.object(photo, "visible_text", side_effect=lambda src: "lilac pinnacle form" if src.stem == "note" else ""), \
+                mock.patch("rag_search.core.docling_convert.convert_file",
+                           side_effect=AssertionError("the reader must not run")):
+            self.run_index()
+        self.assertEqual([p.name for p in self.paths.markup.rglob("*.md")], ["note.md"])        # nothing to say about the wall
+        self.assertIn("- Text in the picture: lilac pinnacle form", next(self.paths.markup.rglob("note.md")).read_text(encoding="utf-8"))
+
+    def test_a_tiff_of_several_pages_is_read_as_pages_a_preview_is_not_a_page(self):
+        from PIL import Image
+
+        from rag_search.core import indexer
+
+        page, small = Image.new("L", (400, 600), 255), Image.new("L", (80, 120), 255)
+        fax, camera = self.tmp / "fax.tif", self.tmp / "camera.tif"
+        page.save(fax, save_all=True, append_images=[page, page])
+        page.save(camera, save_all=True, append_images=[small])
+        with mock.patch.object(photo, "visible_text", return_value="a short cover sheet"):
+            self.assertEqual(indexer._sniff(fax, "image", False, {}, False)[0], "pages")
+            self.assertEqual(indexer._sniff(camera, "image", False, {}, False)[0], "photograph")
+        self.assertFalse(photo.many_pages(self.tmp / "missing.tif"))
+
     def test_a_photographed_page_is_read_and_gets_the_details_too(self):
         (self.sdir / "c").mkdir()
         jpeg(self.sdir / "c" / "page.jpg")

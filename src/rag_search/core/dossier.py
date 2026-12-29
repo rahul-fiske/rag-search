@@ -22,7 +22,7 @@ from typing import Any
 
 from .. import locations, maps, models
 from ..paths import META_FILE, Paths, read_json
-from . import describe, faces, people, photo, pictures
+from . import describe, faces, people, pictures
 
 MAX_LIST = 400                  # entries of one listing or search
 MARKDOWN_CHARS = 200_000        # characters of Markdown sent

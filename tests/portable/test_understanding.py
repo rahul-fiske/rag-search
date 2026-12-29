@@ -32,7 +32,7 @@ class OfDocumentTests(unittest.TestCase):
         self.assertEqual(u["missing"], ["place"])
 
     def test_pdfs_are_named_by_their_pages_and_weak_pages_make_them_partial(self):
-        of = lambda b, o: understanding.of_document(fmt="pdf", suffix=".pdf", status="prepared", route="pages",
+        of = lambda b, o: understanding.of_document(fmt="pdf", suffix=".pdf", status="prepared", route="pages",  # noqa: E731
                                                     text="x", branches=b, outcomes=o)
         self.assertEqual(of({"digital": 3}, {"pass": 3})["kind"], "PDF with a text layer")
         self.assertEqual(of({"raster": 2}, {"pass": 2})["kind"], "PDF, scanned")
@@ -53,7 +53,7 @@ class OfDocumentTests(unittest.TestCase):
 class RunViewKindsTests(unittest.TestCase):
     def test_documents_are_totalled_by_kind_with_their_facts_gaps_and_examples(self):
         st = runview._fresh()
-        feed = lambda i, **kw: runview._feed(st, json.dumps({"event": "work", "phase": "convert", "pid": 1, "ts": 10 + i,
+        feed = lambda i, **kw: runview._feed(st, json.dumps({"event": "work", "phase": "convert", "pid": 1, "ts": 10 + i,  # noqa: E731
                                                              "file": f"c/{i}.jpg", **kw}))
         full = understanding.of_document(fmt="image", suffix=".jpg", status="prepared", text=FULL, route="photograph")
         bare = understanding.of_document(fmt="image", suffix=".jpg", status="prepared", text="- Taken: x\n", route="photograph")

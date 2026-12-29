@@ -186,7 +186,7 @@ class PictureBitsTests(PhotoHome):
     def test_a_photograph_cut_into_two_passages_is_one_candidate_read_whole(self):
         from rag_search.core.search import IndexData
 
-        node = lambda src, text: {"text": text, "metadata": {"src_path": src}}
+        node = lambda src, text: {"text": text, "metadata": {"src_path": src}}  # noqa: E731
         data = IndexData(nodes=[node("a.pdf", "doc"), node("p.jpg", "details"), node("p.jpg", "looks like"),
                                 node("q.jpg", "other")], emb=np.zeros((4, 2)), bm25=None, pic_rows=np.array([1, 3]))
         self.assertEqual(data.photo_first, {1: 1, 2: 1, 3: 3})
@@ -203,7 +203,7 @@ class PictureBitsTests(PhotoHome):
     def test_the_passages_of_a_page_in_a_picture_are_found_one_by_one(self):
         from rag_search.core.search import IndexData
 
-        node = lambda text: {"text": text, "metadata": {"src_path": "scan.jpg"}}
+        node = lambda text: {"text": text, "metadata": {"src_path": "scan.jpg"}}  # noqa: E731
         data = IndexData(nodes=[node("- Taken: 2024-03-14\n- Looks like: a form"), node("The agreement is made between the parties. " * 8)],
                          emb=np.zeros((2, 2)), bm25=None, pic_rows=np.array([0]))
         self.assertEqual((data.photo_first, data.pic_of), ({}, {0: 0}))

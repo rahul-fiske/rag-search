@@ -7,7 +7,6 @@ function, a cancelled MCP call can never leave the lock held.
 
 from __future__ import annotations
 
-import contextlib
 import fcntl
 import json
 import os

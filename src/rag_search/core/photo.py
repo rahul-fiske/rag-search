@@ -24,7 +24,6 @@ behind it changes, without reading the picture again.
 
 from __future__ import annotations
 
-import contextlib
 import os
 import re
 import time
@@ -124,7 +123,7 @@ def read_exif(src: Path) -> dict[str, Any]:
     """The metadata of an image file as a plain dict (empty when there is none or it cannot be read); the file is
     only read."""
     try:
-        from PIL import Image
+        from PIL import Image  # noqa: F401
     except ImportError:
         return {}
     try:
@@ -234,6 +233,23 @@ def visible_text(src: Path) -> str | None:
     except Exception:  # noqa: BLE001 - no answer is not "no text"
         return None
     return None
+
+
+def many_pages(src: Path) -> bool:
+    """A TIFF whose further frames are pages too (a fax, a scan of several sheets).  A camera's TIFF may hold its own small
+    preview as a second frame: a frame less than half as large as the first is not a page."""
+    if src.suffix.lower() not in (".tif", ".tiff"):
+        return False
+    try:
+        with open_image(src) as im:
+            n, (w, h) = int(getattr(im, "n_frames", 1) or 1), im.size
+            for k in range(1, n):
+                im.seek(k)
+                if im.size[0] * 2 >= w and im.size[1] * 2 >= h:
+                    return True
+    except Exception:  # noqa: BLE001 - a file that cannot be opened is reported by the step that reads it
+        return False
+    return False
 
 
 def amount(text: str) -> int:

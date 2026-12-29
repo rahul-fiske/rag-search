@@ -36,7 +36,6 @@ class ByKindTests(IndexedPhotoTests):
         (self.sdir / "c" / "a.md").write_text("# T\n\n<!-- page 1 -->\n\nsome text\n", encoding="utf-8")
         (self.sdir / "c" / "b.md").write_text("# T\n\n<!-- page 1 -->\n\nmore text\n", encoding="utf-8")
         order = []
-        real_prepare, real_sniff = indexer.prepare_document, indexer._sniff_all
 
         def sniff(tasks, workers, progress, on_sorted=None):
             order.append(("sniff", sorted(Path(t["src"]).suffix for t in tasks)))
@@ -153,7 +152,7 @@ class TotalsByKindTests(IndexedPhotoTests):
 
     def test_the_tracks_count_documents_by_kind_with_what_is_left_and_a_rate(self):
         st = runview._fresh()
-        feed = lambda **kw: runview._feed(st, json.dumps(kw))
+        feed = lambda **kw: runview._feed(st, json.dumps(kw))  # noqa: E731
         feed(event="phase", phase="convert", status="start", ts=0, pid=1, total=10)
         feed(event="phase", phase="convert", status="kinds", ts=1, pid=1,
              kinds={"photograph": 4, "pages": 2, "unchanged": 4})
@@ -177,7 +176,7 @@ class TotalsByKindTests(IndexedPhotoTests):
 
     def test_a_file_planned_on_a_track_that_proves_unchanged_is_not_left(self):
         st = runview._fresh()
-        feed = lambda **kw: runview._feed(st, json.dumps(kw))
+        feed = lambda **kw: runview._feed(st, json.dumps(kw))  # noqa: E731
         feed(event="phase", phase="convert", status="kinds", ts=1, pid=1, kinds={"video": 2, "pages": 1})
         for i, out in enumerate(("skipped", "prepared")):
             feed(event="work", phase="convert", status="start", ts=10 + i, pid=1, file=f"c/{i}.mov", route="video")
@@ -196,7 +195,7 @@ class DocumentsByKindTests(IndexedPhotoTests):
         paths = self.paths
         paths.jobs.mkdir(parents=True, exist_ok=True)
         jid = "20260101-000000-abcf"
-        ev = lambda n, p, st, **kw: json.dumps({"ts": n, "event": "doc", "collection": "c", "source": p, "path": p,
+        ev = lambda n, p, st, **kw: json.dumps({"ts": n, "event": "doc", "collection": "c", "source": p, "path": p,  # noqa: E731
                                                 "status": st, **kw})
         lines = [ev(1, "a.jpg", "converted", understood={"kind": "photograph", "grade": "partial", "missing": ["position"]}),
                  ev(2, "b.jpg", "converted", understood={"kind": "photograph", "grade": "complete", "missing": []}),

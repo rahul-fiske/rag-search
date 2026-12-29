@@ -248,6 +248,7 @@ class TempHome(unittest.TestCase):
         os.environ["RAG_SEARCH_HOME"] = str(self.tmp / "home")
         os.environ["RAG_SEARCH_DESCRIBE_AUTO"] = "off"       # a test never loads the real vision model (describe tests opt in)
         os.environ["RAG_SEARCH_PICTURE_MODEL"] = "off"       # nor the real picture model (picture tests use FakePictureEmbedder)
+        os.environ["RAG_SEARCH_VLM_FREE_GB"] = "64"          # nor does a result depend on the memory that is free just now
         self.paths: Paths = get_paths()
         ensure_dirs(self.paths)
         self.sdir = self.tmp / "sources"      # where the tests' source folders live; each is registered

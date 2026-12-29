@@ -340,7 +340,7 @@ class FacesStepTests(TempHome):
 
     def test_the_run_view_counts_the_step_like_the_others(self):
         st = runview._fresh()
-        feed = lambda **kw: runview._feed(st, json.dumps(kw))
+        feed = lambda **kw: runview._feed(st, json.dumps(kw))  # noqa: E731
         feed(event="stage", stage="faces", status="done", pid=1, ts=1, seconds=0.2, how="found", faces=3, earlier=False)
         feed(event="stage", stage="faces", status="done", pid=1, ts=2, seconds=0.1, how="known", faces=0, earlier=True)
         v = runview._steps_view(st)["faces"]

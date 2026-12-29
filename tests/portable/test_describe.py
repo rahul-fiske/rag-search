@@ -250,7 +250,6 @@ class InlineDescribeTests(IndexedPhotoTests):
         self.assertEqual(describe.status(self.paths)["described"], 1)
 
     def test_nothing_is_asked_again_by_a_second_run_a_refresh_or_a_rebuild(self):
-        from rag_search import maps
         self.index()
         describe._SHARED = self.model
         self.index()                                                                  # unchanged: skipped
@@ -281,7 +280,7 @@ class InlineDescribeTests(IndexedPhotoTests):
         with mock.patch.object(photo, "visible_text", return_value="word " * 120), \
                 mock.patch("rag_search.core.docling_convert.convert_file", convert):
             from tests.helpers import FakeEmbedder
-            run = lambda: indexer.run_index(self.paths, srcs, self.roots(), jobs=1, embedder=FakeEmbedder(), progress=lambda e: None)
+            run = lambda: indexer.run_index(self.paths, srcs, self.roots(), jobs=1, embedder=FakeEmbedder(), progress=lambda e: None)  # noqa: E731
             describe._SHARED = None                                                    # first without a model
             with mock.patch.object(describe, "inline_ready", return_value="no model"):
                 run()
@@ -464,7 +463,6 @@ class DescribeIsAStepOfTheRunTests(InlineDescribeTests):
 
     def test_the_dashboard_and_the_command_start_an_indexing_run(self):
         from rag_search import api
-        from tests.portable.test_cli_api import run
 
         with mock.patch.object(api, "index_start", return_value={"ok": True, "started": True, "job": {"id": "j1"}}) as start:
             dash = Dash(self.paths)

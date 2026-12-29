@@ -115,7 +115,7 @@ class CorpusRunTests(RealCase):
         r = api.search(self.paths, "quarterly plan to move the archive", top_k=3, wait_s=300)
         self.assertTrue(r.get("ok"), r)
         t, hits = r["result"]["timing"], r["result"]["results"]
-        self.assertEqual(t["stages"], ["bm25", "dense", "rerank"])
+        self.assertEqual(t["stages"], ["bm25", "dense", "pictures", "rerank"])
         self.assertTrue(t["reranked"] and hits)
         self.assertTrue(all(h["dense_score"] is not None and h["rerank_score"] is not None for h in hits))
 
@@ -134,7 +134,6 @@ class CorpusRunTests(RealCase):
         self.assertTrue(lasting <= rel(again["known"]), again["known"])   # listed as not tried again ...
         self.assertFalse(lasting & rel(again["errors"]))                  # ... and not as errors of this run
         self.assertEqual(again["not_retried"], len(again["known"]))
-        # (an .heic photo stays an error here: no reader for it in this tier, which a later run may have)
 
     def test_the_cli_views_of_a_real_run(self):
         out = self.cli("trace", "pdf/mixed").stdout

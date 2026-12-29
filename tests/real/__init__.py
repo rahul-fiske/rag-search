@@ -39,6 +39,7 @@ def real_env(home: Path) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("RAG_SEARCH_") and not k.startswith("RAG_TEST_")}
     env.update(RAG_SEARCH_HOME=str(home), RAG_SEARCH_MODEL=EMBED_MODEL, RAG_SEARCH_RERANK_MODEL=RERANK_MODEL,
                RAG_SEARCH_VLM="off",                  # the document reader is the Mac's: tests/machine/
+               RAG_SEARCH_DESCRIBE_AUTO="off", RAG_SEARCH_PICTURE_MODEL="off",   # ... and so are these: the same run everywhere
                RAG_SEARCH_REPAIR="off", TOKENIZERS_PARALLELISM="false",
                RAG_SEARCH_MAX_SEQ="512",              # the small test models stop at 512 tokens, bge-m3 at 8192
                PYTHONPATH=os.pathsep.join(filter(None, [SUBPROC_PYTHONPATH, os.environ.get("PYTHONPATH")])))

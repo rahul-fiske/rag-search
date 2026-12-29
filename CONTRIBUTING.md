@@ -57,7 +57,7 @@ scripts/cloud_setup.sh          # from the repository root; `VENV=/some/path` to
 ```
 
 Then `.venv/bin/ruff check src tests scripts --select E4,E7,E9,F` and the tier A and B commands above (with
-`.venv/bin/python`). For tier A alone, `pip install numpy pypdfium2 pillow "mcp>=1.12,<2"` is enough.
+`.venv/bin/python`). For tier A alone, `pip install numpy pypdfium2 pillow "mcp>=1.12,<2" shapely opencv-python-headless` is enough.
 
 What a cloud session needs from its network policy: PyPI; for tier B also `huggingface.co` (and its CDN hosts,
 `*.hf.co`) for the small models and docling's own models (about 600 MB, once); and, to avoid 4 GB of CUDA

@@ -136,7 +136,7 @@ class LaneCountTests(unittest.TestCase):
 class StepTotalsTests(unittest.TestCase):
     def test_the_steps_beside_the_lanes_are_totalled_with_what_they_decided(self):
         st = runview._fresh()
-        stage = lambda i, key, **kw: runview._feed(st, json.dumps({"event": "stage", "status": "done", "pid": 1, "ts": 100 + i,
+        stage = lambda i, key, **kw: runview._feed(st, json.dumps({"event": "stage", "status": "done", "pid": 1, "ts": 100 + i,  # noqa: E731
                                                                     "file": f"c/{i}.jpg", "stage": key, **kw}))
         for i, route in enumerate(["photograph", "photograph", "timeline", "pages"]):
             stage(i, "sniff", route=route, seconds=0.5)

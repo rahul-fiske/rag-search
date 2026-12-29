@@ -163,9 +163,10 @@ def is_fresh(idx_dir: Path, src_sha: str, chunk_size: int, chunk_overlap: int,
 # ("not tried again"), outside its errors, so that it ends ``succeeded`` when nothing new failed.
 
 OUTCOME_FILE = "outcome.json"
-OUTCOME_VERSION = 4          # 2: a picture without text but with camera metadata is indexed (photo details)
+OUTCOME_VERSION = 5          # 2: a picture without text but with camera metadata is indexed (photo details)
                              # 3: ... and one without text and without metadata is a photograph too (description, faces, vector)
                              # 4: ... and one with a little text (under a page of it) likewise
+                             # 5: a picture with a few words and nothing else is indexed by those words
 # wordings of a "no text" result that say a reader did not get its turn (routed.no_text_message,
 # docling_convert, prepare_document)
 NOT_EVERY_READER = ("did not read any page", "document reader not used", "Apple Vision not used",
@@ -520,7 +521,7 @@ def _read_as_pages(task: dict[str, Any], kind: str, idx_dir: Path, src: Path, sh
     branches = ((read_json(idx_dir / META_FILE) or {}).get("conversion") or {}).get("branches") or {}
     if set(branches) != {"image"}:
         return False
-    return photo.is_photograph(_text_seen(src, sha, Path(task["index_root"]).parent / sniffcache.FILE))
+    return not photo.many_pages(src) and photo.is_photograph(_text_seen(src, sha, Path(task["index_root"]).parent / sniffcache.FILE))
 
 
 def _sniff(src: Path, kind: str, reused_md: bool, old: dict[str, Any],
@@ -539,6 +540,8 @@ def _sniff(src: Path, kind: str, reused_md: bool, old: dict[str, Any],
         return "timeline", meta, None
     if src.suffix.lower() == ".json" and not reused_md and timeline.recognise(src):
         return "timeline", meta, None
+    if kind == "image" and not reused_md and photo.many_pages(src):
+        return "pages", meta, None                    # the text check looks at the first page only: a fax with a short cover
     if meta and not reused_md:
         seen = _text_seen(src, sha, cache)            # a quick text check: a photograph, or a photographed page
         return ("photograph" if photo.is_photograph(seen) else "pages"), meta, seen
@@ -804,6 +807,8 @@ def _write_photograph(d: _Doc) -> None:
     if not d.photograph:                       # its Markdown is current (only chunking changed): written like any document
         _write_pages(d)
         return
+    if not d.photo_section.strip():            # no camera data, no faces step, no description: the words read from it are kept
+        d.photo_section = photo.headed("", d.src, d.seen or "")
     _write_details(d, d.photo_section, "photo details",
                    "a photograph with no details to index (no time, position or description)",
                    "a photograph: indexed from its photo details")
